@@ -2087,7 +2087,7 @@ function drawOverlay() {
       // laser: vierkantje boven A
       const q = 8 * k * zm;
       s += `<rect class="hplas" x="${a.x - q}" y="${a.y - q}" width="${2 * q}" height="${2 * q}" rx="${2 * k}"/>`;
-      s += label(a.x - 14 * k * zm, a.y + 22 * k * zm, `laser · X ${(HR.dh > 0.5 ? "+" : HR.dh < -0.5 ? "−" : "") + pctTxt(HR.s)}%`, "hpt", "end");
+      s += label(a.x - 14 * k * zm, a.y + 22 * k * zm, `laser · ${(HR.dh > 0.5 ? "+" : HR.dh < -0.5 ? "−" : "") + pctTxt(HR.s)}%`, "hpt", "end");
     }
     if (tool === "pan" && !hpKies) s += handle(HR.A.p, "hp:A", "hp") + handle(HR.B.p, "hp:B", "hp");   // versleepbaar
   }
@@ -3675,10 +3675,11 @@ function hpLaserTxt(R) {
   }
   return `<div class="laserres">
     <b>Laser op ${esc(R.A.naam)}</b> → richten op <b>${esc(R.B.naam)}</b>
-    <div class="big" style="margin-top:4px">X: <b>${x}</b> · Y: <b>0%</b></div>
+    <div class="big" style="margin-top:4px">As naar ${esc(R.B.naam)}: <b>${x}</b> · dwars: <b>0%</b></div>
     <details class="meer" data-m="laser"${hpMeer("laser")}><summary>Uitleg en controle</summary><span class="hint">
-      X-as = vizier op de laser. ${tk === "−" ? "Daalt naar " + esc(R.B.naam) : tk === "+" ? "Stijgt naar " + esc(R.B.naam) : "Even hoog"} over ${nl(R.L, 2)} m (${cmTxt(R.dh)} cm). Bij de meeste lasers is + omhoog in de richting van de X-pijl; check dat bij die van jou.<br>
-      Controle: baak op ${esc(R.A.naam)} (${fmtPeil(R.A.h)}), ontvanger op de straal. Op ${esc(R.B.naam)} (${fmtPeil(R.B.h)}) moet je dezelfde aflezing hebben.<br>
+      ${tk === "−" ? "Daalt naar " + esc(R.B.naam) : tk === "+" ? "Stijgt naar " + esc(R.B.naam) : "Even hoog"} over ${nl(R.L, 2)} m (${cmTxt(R.dh)} cm). Zet dit % op de as die je op ${esc(R.B.naam)} richt, de andere as op 0%.<br>
+      Richten (Spectra GL622): met het vizier bovenop de laser, of laat hem zelf richten met <b>Menu → Axis Align</b> en de ontvanger op ${esc(R.B.naam)}.<br>
+      Controle: baak op ${esc(R.A.naam)} (${fmtPeil(R.A.h)}), ontvanger op de straal. Op ${esc(R.B.naam)} (${fmtPeil(R.B.h)}) moet je dezelfde aflezing hebben.${Math.abs(R.dh) >= 0.5 ? ` Scheelt het ongeveer ${cmTxt(2 * R.dh)} cm? Dan staat het teken verkeerd: maak van + een − (of andersom).` : ""}<br>
       Zie je ${esc(R.B.naam)} niet? Richt op iets verderop op de stippellijn.</span>${kompas}</details>
   </div>`;
 }
