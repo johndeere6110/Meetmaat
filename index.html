@@ -3678,8 +3678,8 @@ function hpLaserTxt(R) {
     <div class="big" style="margin-top:4px">As naar ${esc(R.B.naam)}: <b>${x}</b> · dwars: <b>0%</b></div>
     <details class="meer" data-m="laser"${hpMeer("laser")}><summary>Uitleg en controle</summary><span class="hint">
       ${tk === "−" ? "Daalt naar " + esc(R.B.naam) : tk === "+" ? "Stijgt naar " + esc(R.B.naam) : "Even hoog"} over ${nl(R.L, 2)} m (${cmTxt(R.dh)} cm). Zet dit % op de as die je op ${esc(R.B.naam)} richt, de andere as op 0%.<br>
-      Richten (Spectra GL622): baak met ontvanger op ${esc(R.B.naam)}, laser grof richten met het vizier bovenop (binnen 40°), dan <b>Menu → Axis Align</b>, kies de as en start: de laser richt zichzelf${R.L > 80 ? ". Let op: Axis Align werkt tot 80 m, dit is " + nl(R.L, 0) + " m" : ""}.<br>
-      Controle: baak op ${esc(R.A.naam)} (${fmtPeil(R.A.h)}), ontvanger op de straal. Op ${esc(R.B.naam)} (${fmtPeil(R.B.h)}) moet je dezelfde aflezing hebben.${Math.abs(R.dh) >= 0.5 ? ` Scheelt het ongeveer ${cmTxt(2 * R.dh)} cm? Dan staat het teken verkeerd: maak van + een − (of andersom).` : ""}<br>
+      Richten (Spectra GL622): baak met ontvanger op ${esc(R.B.naam)}, laser grof richten met het vizier bovenop of de driehoekjes met kruisje op de zijkant (binnen 40°), dan <b>Menu → Axis Align</b>, kies de as en start: de laser richt zichzelf${R.L > 80 ? ". Let op: Axis Align werkt tot 80 m, dit is " + nl(R.L, 0) + " m" : ""}.<br>
+      Controle: baak op ${esc(R.A.naam)} (${fmtPeil(R.A.h)}), ontvanger op de straal. Op ${esc(R.B.naam)} (${fmtPeil(R.B.h)}) moet je dezelfde aflezing hebben.${Math.abs(R.dh) >= 0.5 ? ` Scheelt het ongeveer ${cmTxt(2 * R.dh)} cm? Dan staat het teken verkeerd. GL622: knop 2 (%-scherm), dan knop 2 = X omdraaien, knop 1 = Y omdraaien, knop 4 = bevestigen.` : ""}<br>
       Zie je ${esc(R.B.naam)} niet? Richt op iets verderop op de stippellijn.</span>${kompas}</details>
   </div>`;
 }
