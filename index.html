@@ -189,6 +189,12 @@ button .ic { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke
 .zoom { position: absolute; right: 10px; bottom: 10px; display: flex; flex-direction: column; gap: 6px; }
 .zoom button { width: 40px; height: 40px; padding: 0; font-size: 18px; background: var(--panel); color: var(--ink); border-color: var(--line); box-shadow: 0 1px 4px rgba(0,0,0,.2); }
 .zoom button.fit { font-size: 11px; }
+.zoom button.gps svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.zoom button.gps svg .f { fill: currentColor; stroke: none; }
+.zoom button.gps.on { background: #2f7fd8; border-color: #2f7fd8; color: #fff; }
+#gg { pointer-events: none; }
+#gg .gacc { fill: rgba(47,127,216,.16); stroke: rgba(47,127,216,.7); }
+#gg .gdot { fill: #2f7fd8; stroke: #fff; }
 
 .banner { position: absolute; left: 10px; top: 10px; right: 60px; max-width: 520px; background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 0 4px 4px 0; padding: 8px 12px; font-size: 13px; box-shadow: 0 1px 6px rgba(0,0,0,.15); }
 .banner.err { border-left-color: var(--warn); color: var(--warn); font-weight: 500; }
@@ -574,6 +580,7 @@ button.afbtn { margin-top: 6px; padding: 6px 10px; font-size: 13px; }
           <button type="button" id="vzDone" hidden>Klaar</button>
         </div>
         <div class="zoom">
+          <button type="button" id="gpsBtn" class="gps" aria-label="Waar ben ik (live locatie)" aria-pressed="false" title="Waar ben ik" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.6" class="f"/><path d="M12 1.5v3.5M12 19v3.5M1.5 12H5M19 12h3.5"/></svg></button>
           <button type="button" id="zin" aria-label="Inzoomen">+</button>
           <button type="button" id="zout" aria-label="Uitzoomen">−</button>
           <button type="button" id="zfit" class="fit" aria-label="Hele tekening tonen">Passend</button>
@@ -1889,7 +1896,7 @@ function scheduleOverlay() {
   if (ovQueued) return; ovQueued = true;
   requestAnimationFrame(() => { ovQueued = false; drawOverlay(); });
 }
-ov.innerHTML = `<g id="gp"></g><g id="gc"></g><g id="gm"></g>`;
+ov.innerHTML = `<g id="gp"></g><g id="gc"></g><g id="gm"></g><g id="gg"></g>`;
 function drawPiles() {
   $("gp").innerHTML = pilesOn && piles.length
     ? piles.map(p => `<circle class="pl" cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${(pileR + 3).toFixed(1)}"/>`).join("")
@@ -2073,6 +2080,7 @@ function drawOverlay() {
     s += `<path class="ahnxh" d="${d}"/><path class="ahnx" d="${d}"/><text class="lb ahnp" x="${pr.x + 10 * k}" y="${pr.y - 10 * k}" text-anchor="start" style="font-size:${fz}px;stroke-width:${5 * k}px">${esc(t)}</text>`;
   }
   gm.innerHTML = s;
+  gpsOverlay();
 }
 
 /* ---------- Zijpaneel ---------- */
@@ -4328,6 +4336,84 @@ function loadSample() {
   im.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(sampleSVG());
 }
 window.addEventListener("resize", () => { if (img.w) scheduleOverlay(); });
+
+/* ---------- Live locatie op een luchtfoto (GPS) ---------- */
+// Blauwe stip op je plek, met een kring voor de nauwkeurigheid. Alleen bij een luchtfoto: die ligt in RD.
+// Eerste tik: locatie aan en naar je plek. Tik als je stip uit beeld is: terug naar je plek. Stip in beeld: uit.
+let gpsAan = false, gpsId = null, gpsPos = null, gpsEerste = false;
+const gpsKan = () => !!luchtCur() && !img.sample && "geolocation" in navigator;
+function gpsOverlay() {
+  const btn = $("gpsBtn"), kan = gpsKan();
+  if (btn.hidden === kan) btn.hidden = !kan;
+  if (!kan && gpsAan) gpsStop();
+  const g = $("gg");
+  if (!gpsPos || !kan) { g.innerHTML = ""; return; }
+  const G = geoNorm(st.geo, img.w, img.h), p = rdToPx(G, img.w, img.h, gpsPos.rd), k = 1 / T.s, acc = gpsPos.acc / G.s;
+  g.innerHTML = (acc * T.s > 9 ? `<circle class="gacc" cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${acc.toFixed(1)}" style="stroke-width:${1.5 * k}px"/>` : "")
+    + `<circle class="gdot" cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${8 * k}" style="stroke-width:${3 * k}px"/>`;
+}
+const gpsPx = () => { const G = geoNorm(st.geo, img.w, img.h); return { G, p: rdToPx(G, img.w, img.h, gpsPos.rd) }; };
+const gpsOpFoto = p => p.x >= 0 && p.y >= 0 && p.x <= img.w && p.y <= img.h;
+function gpsInBeeld() {
+  const { p } = gpsPx(), r = view.getBoundingClientRect(), x = T.x + p.x * T.s, y = T.y + p.y * T.s;
+  return x > 20 && y > 20 && x < r.width - 20 && y < r.height - 20;
+}
+// Naar je plek, ingezoomd tot ongeveer 60 m breed in beeld (verder ingezoomd blijft zo)
+function gpsNaarMij() {
+  const { G, p } = gpsPx(), r = view.getBoundingClientRect();
+  T.s = clampS(Math.max(T.s, r.width / (60 / G.s)));
+  T.x = r.width / 2 - p.x * T.s; T.y = r.height / 2 - p.y * T.s;
+  applyT(true);
+}
+// Niet op deze luchtfoto: hoe ver en welke kant op (vanaf het midden van de foto)
+function gpsBuitenTxt() {
+  const G = geoNorm(st.geo, img.w, img.h), dX = gpsPos.rd.x - G.cx, dY = gpsPos.rd.y - G.cy, d = Math.hypot(dX, dY);
+  const r = ["noorden", "noordoosten", "oosten", "zuidoosten", "zuiden", "zuidwesten", "westen", "noordwesten"][Math.round(((Math.atan2(dX, dY) * 180 / Math.PI + 360) % 360) / 45) % 8];
+  return `Je staat niet op deze luchtfoto: ongeveer ${d >= 1000 ? nl(d / 1000, d < 10000 ? 1 : 0).replace(/,0$/, "") + " km" : Math.round(d) + " m"} naar het ${r}. Haal een luchtfoto op waar je nu staat (Tekening ▾ → Luchtfoto ophalen → GPS).`;
+}
+function gpsWatch() {
+  gpsId = navigator.geolocation.watchPosition(gpsFix, gpsFout, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
+}
+function gpsFix(pos) {
+  const c = pos.coords;
+  gpsPos = { rd: wgsToRd(c.latitude, c.longitude), acc: c.accuracy || 0 };
+  gpsOverlay();
+  if (!gpsEerste) return;
+  gpsEerste = false;
+  const { p } = gpsPx();
+  if (gpsOpFoto(p)) { gpsNaarMij(); toast(`Hier ben je (± ${Math.max(1, Math.round(gpsPos.acc))} m)`); }
+  else toast(gpsBuitenTxt());
+}
+function gpsFout(e) {
+  if (e && e.code === 1) { gpsStop(); toast("Locatie geweigerd. Zet locatie aan voor Meetmaat (in je browser of bij de instellingen van je telefoon)."); return; }
+  if (gpsEerste) { gpsStop(); toast("Geen locatie gevonden. Staat locatie aan? Buiten gaat het het best. Probeer het nog eens."); }
+}
+function gpsStart() {
+  gpsAan = true; gpsEerste = true; gpsPos = null;
+  $("gpsBtn").classList.add("on"); $("gpsBtn").setAttribute("aria-pressed", "true");
+  toast("Locatie zoeken…");
+  gpsWatch();
+}
+function gpsStop() {
+  if (gpsId != null) navigator.geolocation.clearWatch(gpsId);
+  gpsAan = false; gpsId = null; gpsPos = null; gpsEerste = false;
+  $("gpsBtn").classList.remove("on"); $("gpsBtn").setAttribute("aria-pressed", "false");
+  $("gg").innerHTML = "";
+}
+$("gpsBtn").addEventListener("click", () => {
+  if (!gpsAan) return gpsStart();
+  if (!gpsPos) return;                           // nog aan het zoeken
+  const { p } = gpsPx();
+  if (!gpsOpFoto(p)) return toast(gpsBuitenTxt());
+  if (!gpsInBeeld()) { gpsNaarMij(); toast("Terug naar je plek. Tik nogmaals om de locatie uit te zetten."); return; }
+  gpsStop(); toast("Locatie uit");
+});
+// App op de achtergrond: GPS even uit (accu), bij terugkomen weer aan
+document.addEventListener("visibilitychange", () => {
+  if (!gpsAan) return;
+  if (document.visibilityState === "hidden") { if (gpsId != null) { navigator.geolocation.clearWatch(gpsId); gpsId = null; } }
+  else if (gpsId == null) gpsWatch();
+});
 
 /* ---------- App: installeren, delen, laatste tekening ---------- */
 let installEvt = null;
