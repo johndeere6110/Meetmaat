@@ -354,6 +354,9 @@ button.afbtn { margin-top: 6px; padding: 6px 10px; font-size: 13px; }
 #ov .hplas { fill: #6a1b9a; stroke: #fff; stroke-width: calc(2px * var(--k)); pointer-events: none; }
 .laserres { margin-top: 10px; padding: 10px 12px; border: 2px solid #6a1b9a; border-radius: 6px; }
 .laserres .big { font-size: 1.15em; }
+details.meer { margin-top: 6px; }
+details.meer summary { cursor: pointer; color: var(--muted); font: 500 14px var(--sans, inherit); padding: 8px 0; min-height: 40px; box-sizing: border-box; }
+details.meer[open] summary { padding-bottom: 4px; }
 #ov .hd.hp { stroke: #6a1b9a; }
 #ov .hpkan { fill: rgba(106,27,154,.12); stroke: #6a1b9a; stroke-width: calc(1.5px * var(--k)); stroke-dasharray: calc(3px * var(--k)) calc(3px * var(--k)); pointer-events: none; }
 .phin { display: grid; gap: 3px; font-size: 12.5px; font-weight: 500; margin-top: 6px; }
@@ -3654,7 +3657,8 @@ function renderHp() {
   $("hpA").innerHTML = opt(st.hpA); $("hpB").innerHTML = opt(st.hpB);
   const R = hpAfschot(), sg = v => (v > 0.00005 ? "+" : v < -0.00005 ? "−" : "") + pctTxt(v) + "%";
   $("hpRes").innerHTML = !P.length ? `<span class="hint">Zet eerst punten met een hoogte.</span>` : !R ? `<span class="hint">Kies twee punten.</span>`
-    : `${esc(R.A.naam)} → ${esc(R.B.naam)}: <b>${nl(R.L, 2)} m</b>, ${Math.abs(R.dh) < 0.5 ? "even hoog" : `${R.dh < 0 ? "daalt" : "stijgt"} <b>${cmTxt(R.dh)} cm</b>`}<br>Afschot <b>${fmtAfschot(R.s)}</b> · X-as <b>${sg(R.X)}</b> · Y-as <b>${sg(R.Y)}</b><br>Richting waarin het water loopt: <b>${nl(R.hoek, 1)}°</b> <span class="hint">t.o.v. de X-as (rechts = 0°, tegen de klok in)</span><br><span class="hint">X = links–rechts, Y = onder–boven op de tekening; + = stijgt naar rechts / naar boven.</span>`
+    : `${esc(R.A.naam)} → ${esc(R.B.naam)}: <b>${nl(R.L, 2)} m</b>, ${Math.abs(R.dh) < 0.5 ? "even hoog" : `${R.dh < 0 ? "daalt" : "stijgt"} <b>${cmTxt(R.dh)} cm</b>`} · afschot <b>${fmtAfschot(R.s)}</b>`
+      + `<details class="meer" data-m="xy"${hpMeer("xy")}><summary>X/Y en richting</summary>X-as <b>${sg(R.X)}</b> · Y-as <b>${sg(R.Y)}</b><br>Richting waarin het water loopt: <b>${nl(R.hoek, 1)}°</b> <span class="hint">t.o.v. de X-as (rechts = 0°, tegen de klok in)</span><br><span class="hint">X = links–rechts, Y = onder–boven op de tekening; + = stijgt naar rechts / naar boven.</span></details>`
       + `<div class="btns" style="margin-top:8px"><button type="button" class="${st.hpLaser ? "" : "ghost"}" data-hp="laser" aria-pressed="${!!st.hpLaser}">Laser richten</button><button type="button" class="ghost" data-hp="om">Omdraaien</button></div>`
       + (st.hpLaser ? hpLaserTxt(R) : "");
 }
@@ -3670,12 +3674,18 @@ function hpLaserTxt(R) {
     kompas = `<br>Kompas: ${esc(R.B.naam)} ligt op <b>${nl(br, 0)}°</b> (${w}) vanaf ${esc(R.A.naam)}.`;
   }
   return `<div class="laserres">
-    <b>Laser boven ${esc(R.A.naam)}</b>, X-as (vizier op de laser) richten op <b>${esc(R.B.naam)}</b>.
-    <div class="big" style="margin-top:6px">X: <b>${x}</b> · Y: <b>0%</b></div>
-    <span class="hint">${tk === "−" ? "Daalt naar " + esc(R.B.naam) : tk === "+" ? "Stijgt naar " + esc(R.B.naam) : "Even hoog"} over ${nl(R.L, 2)} m (${cmTxt(R.dh)} cm). Bij de meeste lasers is + omhoog in de richting van de X-pijl; check dat bij die van jou.</span>
-    <br><span class="hint">Controle: zet de baak op ${esc(R.A.naam)} (${fmtPeil(R.A.h)}) en de ontvanger op de straal. Op ${esc(R.B.naam)} (${fmtPeil(R.B.h)}) moet je dan dezelfde aflezing hebben. Zie je ${esc(R.B.naam)} niet? Richt op iets verderop op de stippellijn.</span>${kompas}
+    <b>Laser op ${esc(R.A.naam)}</b> → richten op <b>${esc(R.B.naam)}</b>
+    <div class="big" style="margin-top:4px">X: <b>${x}</b> · Y: <b>0%</b></div>
+    <details class="meer" data-m="laser"${hpMeer("laser")}><summary>Uitleg en controle</summary><span class="hint">
+      X-as = vizier op de laser. ${tk === "−" ? "Daalt naar " + esc(R.B.naam) : tk === "+" ? "Stijgt naar " + esc(R.B.naam) : "Even hoog"} over ${nl(R.L, 2)} m (${cmTxt(R.dh)} cm). Bij de meeste lasers is + omhoog in de richting van de X-pijl; check dat bij die van jou.<br>
+      Controle: baak op ${esc(R.A.naam)} (${fmtPeil(R.A.h)}), ontvanger op de straal. Op ${esc(R.B.naam)} (${fmtPeil(R.B.h)}) moet je dezelfde aflezing hebben.<br>
+      Zie je ${esc(R.B.naam)} niet? Richt op iets verderop op de stippellijn.</span>${kompas}</details>
   </div>`;
 }
+// Inklapbare uitleg: op de telefoon dicht, op de pc open; wat je zelf open/dicht zet blijft zo (zolang de app open is)
+const hpOpen = {};
+const hpMeer = k => (hpOpen[k] != null ? hpOpen[k] : window.matchMedia("(min-width: 901px)").matches) ? " open" : "";
+$("hpRes").addEventListener("toggle", e => { const d = e.target; if (d.matches && d.matches("details.meer")) hpOpen[d.dataset.m] = d.open; }, true);
 $("hpRes").addEventListener("click", e => {
   const b = e.target.closest("[data-hp]"); if (!b) return;
   if (b.dataset.hp === "laser") { if (st.hpLaser) delete st.hpLaser; else st.hpLaser = true; }
