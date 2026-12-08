@@ -14,7 +14,7 @@ Web-app (PWA) om bouwtekeningen (PDF/foto) te openen, te ijken en maten af te le
 - Hoogtes intern in mm, tonen in cm (`fmtPeil`). Afschot intern als fractie, tonen **alleen in %** (`pctTxt`/`fmtAfschot`), geen 1:x of mm/m.
 - Per tekening opgeslagen in localStorage `meetmaat:<naam|grootte|pN>` (`st`). Items: dist/poly/area/set.
   set-item kan `soort` (nul/kolk/put/goot/punt) en `h` (mm) hebben; lijn kan `pl` hebben: `{b:0}` = 0-lijn, `{v:[mm per punt]}` = aansluiting.
-  `af` = afschot langs een lijn, `st.hpA/hpB` = afschot tussen twee punten, `st.geo` = ligging luchtfoto (RD).
+  `af` = afschot langs een lijn, `st.hpA/hpB` = afschot tussen twee punten, `st.geo` = ligging luchtfoto (RD). `st.hpLaser` = Laser richten aan (laser boven hpA, X-as op hpB). Live GPS-stip alleen bij een luchtfoto (`gpsOverlay`, groep `#gg`).
 - Zijpaneel-volgorde regelt `sideOrder()`: Delen onderaan boven IJking; IJking onderaan zodra geijkt; Palen altijd onderaan.
 - **Bewust weggehaald, niet terugbouwen tenzij gevraagd:** afschotplan met driehoeken/laservlakken, laser instellen (opstelplek, beste draaiing, stap voor stap), Rond een punt, Schuin vlak, Tussen 2 lijnen. Afschot rekent de gebruiker zelf uit met afstand en hoogte (staat nog in de git-geschiedenis).
 - Testen: in de repo `python3 -m http.server 8765`, dan Playwright op http://localhost:8765, op 1300 px én 412 px (of `devices["Pixel 7"]`).

@@ -350,6 +350,10 @@ button.afbtn { margin-top: 6px; padding: 6px 10px; font-size: 13px; }
 #ov .phring { fill: none; stroke: var(--accent); stroke-width: calc(4px * var(--k)); pointer-events: none; }
 #ov .hplijn { stroke: #6a1b9a; stroke-width: calc(2px * var(--k)); stroke-dasharray: calc(7px * var(--k)) calc(4px * var(--k)); pointer-events: none; }
 #ov .hpt { fill: #6a1b9a; }
+#ov .hpricht { fill: none; stroke: #6a1b9a; stroke-width: calc(1.5px * var(--k)); stroke-dasharray: calc(2px * var(--k)) calc(5px * var(--k)); opacity: .85; pointer-events: none; }
+#ov .hplas { fill: #6a1b9a; stroke: #fff; stroke-width: calc(2px * var(--k)); pointer-events: none; }
+.laserres { margin-top: 10px; padding: 10px 12px; border: 2px solid #6a1b9a; border-radius: 6px; }
+.laserres .big { font-size: 1.15em; }
 #ov .hd.hp { stroke: #6a1b9a; }
 #ov .hpkan { fill: rgba(106,27,154,.12); stroke: #6a1b9a; stroke-width: calc(1.5px * var(--k)); stroke-dasharray: calc(3px * var(--k)) calc(3px * var(--k)); pointer-events: none; }
 .phin { display: grid; gap: 3px; font-size: 12.5px; font-weight: 500; margin-top: 6px; }
@@ -2067,6 +2071,21 @@ function drawOverlay() {
     s += `<path class="hplijn" d="M${HR.A.p.x} ${HR.A.p.y}L${HR.B.p.x} ${HR.B.p.y}"/>`;
     s += label((HR.A.p.x + HR.B.p.x) / 2, (HR.A.p.y + HR.B.p.y) / 2 - 8 * k * zm, `${fmtAfschot(HR.s)} · ${nl(HR.L, 2)} m · ${nl(HR.hoek, 0)}°`, "hpt", "middle");
     [HR.A, HR.B].forEach(q => { s += `<circle class="phring" cx="${q.p.x}" cy="${q.p.y}" r="${9 * k}"/>`; });
+    if (st.hpLaser) {
+      // Laser richten: laser boven A, richtlijn van A door B door tot de rand (om verderop iets te kiezen om op te richten)
+      const a = HR.A.p, b = HR.B.p, dd = d2(a, b), ux = (b.x - a.x) / dd, uy = (b.y - a.y) / dd;
+      let t = Infinity;
+      if (ux > 1e-9) t = Math.min(t, (img.w - b.x) / ux); else if (ux < -1e-9) t = Math.min(t, -b.x / ux);
+      if (uy > 1e-9) t = Math.min(t, (img.h - b.y) / uy); else if (uy < -1e-9) t = Math.min(t, -b.y / uy);
+      if (isFinite(t) && t > 0) s += `<path class="hpricht" d="M${b.x} ${b.y}L${b.x + ux * t} ${b.y + uy * t}"/>`;
+      // pijlpunt bij B (richting A naar B)
+      const pl = 14 * k * zm, pw = 7 * k * zm, bx = b.x - ux * 10 * k, by = b.y - uy * 10 * k;
+      s += `<path class="hplas" d="M${bx} ${by}L${bx - ux * pl - uy * pw} ${by - uy * pl + ux * pw}L${bx - ux * pl + uy * pw} ${by - uy * pl - ux * pw}Z"/>`;
+      // laser: vierkantje boven A
+      const q = 8 * k * zm;
+      s += `<rect class="hplas" x="${a.x - q}" y="${a.y - q}" width="${2 * q}" height="${2 * q}" rx="${2 * k}"/>`;
+      s += label(a.x - 14 * k * zm, a.y + 22 * k * zm, `laser · X ${(HR.dh > 0.5 ? "+" : HR.dh < -0.5 ? "−" : "") + pctTxt(HR.s)}%`, "hpt", "end");
+    }
     if (tool === "pan" && !hpKies) s += handle(HR.A.p, "hp:A", "hp") + handle(HR.B.p, "hp:B", "hp");   // versleepbaar
   }
   // Hoogte (AHN) op de plek waar je tikt, onder de muis of onder het vizier
@@ -3635,8 +3654,34 @@ function renderHp() {
   $("hpA").innerHTML = opt(st.hpA); $("hpB").innerHTML = opt(st.hpB);
   const R = hpAfschot(), sg = v => (v > 0.00005 ? "+" : v < -0.00005 ? "−" : "") + pctTxt(v) + "%";
   $("hpRes").innerHTML = !P.length ? `<span class="hint">Zet eerst punten met een hoogte.</span>` : !R ? `<span class="hint">Kies twee punten.</span>`
-    : `${esc(R.A.naam)} → ${esc(R.B.naam)}: <b>${nl(R.L, 2)} m</b>, ${Math.abs(R.dh) < 0.5 ? "even hoog" : `${R.dh < 0 ? "daalt" : "stijgt"} <b>${cmTxt(R.dh)} cm</b>`}<br>Afschot <b>${fmtAfschot(R.s)}</b> · X-as <b>${sg(R.X)}</b> · Y-as <b>${sg(R.Y)}</b><br>Richting waarin het water loopt: <b>${nl(R.hoek, 1)}°</b> <span class="hint">t.o.v. de X-as (rechts = 0°, tegen de klok in)</span><br><span class="hint">X = links–rechts, Y = onder–boven op de tekening; + = stijgt naar rechts / naar boven.</span>`;
+    : `${esc(R.A.naam)} → ${esc(R.B.naam)}: <b>${nl(R.L, 2)} m</b>, ${Math.abs(R.dh) < 0.5 ? "even hoog" : `${R.dh < 0 ? "daalt" : "stijgt"} <b>${cmTxt(R.dh)} cm</b>`}<br>Afschot <b>${fmtAfschot(R.s)}</b> · X-as <b>${sg(R.X)}</b> · Y-as <b>${sg(R.Y)}</b><br>Richting waarin het water loopt: <b>${nl(R.hoek, 1)}°</b> <span class="hint">t.o.v. de X-as (rechts = 0°, tegen de klok in)</span><br><span class="hint">X = links–rechts, Y = onder–boven op de tekening; + = stijgt naar rechts / naar boven.</span>`
+      + `<div class="btns" style="margin-top:8px"><button type="button" class="${st.hpLaser ? "" : "ghost"}" data-hp="laser" aria-pressed="${!!st.hpLaser}">Laser richten</button><button type="button" class="ghost" data-hp="om">Omdraaien</button></div>`
+      + (st.hpLaser ? hpLaserTxt(R) : "");
 }
+// Laser boven A, X-as gericht op B: X = afschot van A naar B (met teken), Y = 0
+function hpLaserTxt(R) {
+  const tk = R.dh > 0.5 ? "+" : R.dh < -0.5 ? "−" : "", x = tk + pctTxt(R.s) + "%";
+  let kompas = "";
+  const g = luchtCur();
+  if (g) {   // luchtfoto: kompasrichting van A naar B (0° = noord, met de klok mee)
+    const G = geoNorm(g, img.w, img.h), ra = pxToRd(G, img.w, img.h, R.A.p), rb = pxToRd(G, img.w, img.h, R.B.p);
+    const br = (Math.atan2(rb.x - ra.x, rb.y - ra.y) * 180 / Math.PI + 360) % 360;
+    const w = ["noord", "noordoost", "oost", "zuidoost", "zuid", "zuidwest", "west", "noordwest"][Math.round(br / 45) % 8];
+    kompas = `<br>Kompas: ${esc(R.B.naam)} ligt op <b>${nl(br, 0)}°</b> (${w}) vanaf ${esc(R.A.naam)}.`;
+  }
+  return `<div class="laserres">
+    <b>Laser boven ${esc(R.A.naam)}</b>, X-as (vizier op de laser) richten op <b>${esc(R.B.naam)}</b>.
+    <div class="big" style="margin-top:6px">X: <b>${x}</b> · Y: <b>0%</b></div>
+    <span class="hint">${tk === "−" ? "Daalt naar " + esc(R.B.naam) : tk === "+" ? "Stijgt naar " + esc(R.B.naam) : "Even hoog"} over ${nl(R.L, 2)} m (${cmTxt(R.dh)} cm). Bij de meeste lasers is + omhoog in de richting van de X-pijl; check dat bij die van jou.</span>
+    <br><span class="hint">Controle: zet de baak op ${esc(R.A.naam)} (${fmtPeil(R.A.h)}) en de ontvanger op de straal. Op ${esc(R.B.naam)} (${fmtPeil(R.B.h)}) moet je dan dezelfde aflezing hebben. Zie je ${esc(R.B.naam)} niet? Richt op iets verderop op de stippellijn.</span>${kompas}
+  </div>`;
+}
+$("hpRes").addEventListener("click", e => {
+  const b = e.target.closest("[data-hp]"); if (!b) return;
+  if (b.dataset.hp === "laser") { if (st.hpLaser) delete st.hpLaser; else st.hpLaser = true; }
+  else if (b.dataset.hp === "om") { const a = st.hpA; st.hpA = st.hpB; st.hpB = a; }
+  save(); renderHp(); scheduleOverlay();
+});
 $("hpA").addEventListener("change", e => { if (e.target.value !== "__tik") st.hpA = e.target.value || null; save(); renderHp(); scheduleOverlay(); });
 $("hpB").addEventListener("change", e => { if (e.target.value !== "__tik") st.hpB = e.target.value || null; save(); renderHp(); scheduleOverlay(); });
 function afBlock(it) {
