@@ -23,4 +23,5 @@ Web-app (PWA) om bouwtekeningen (PDF/foto) te openen, te ijken en maten af te le
 - Groep: `meetmaat:groep` = {url, code, naam} (url leeg = vaste GRP_URL_VAST). Uitnodiging: `installeren.html?groep=<code>` (+ `&web=<link>` alleen bij een eigen script) zet de code in `meetmaat:groep` en een seintje `meetmaat:groepUitnodiging` {code, url, ts}; de app pakt dat op bij starten, `visibilitychange` en `storage` (ouder dan een week: negeren). Groepslink `./?groep=<code>`. Oude `#groep=<base64>` blijft werken. De groepscode staat nooit in de code of de repo.
   De groep is een brievenbus (sturen/ophalen/weghalen per tekening), geen samenvoegen: een nieuw apparaat kan de groep dus niet leegmaken.
 - manifest `id` is "/Meetmaat/": nooit meer veranderen, anders zien telefoons hem als een andere app.
-- Open ideeën: lijst met eerdere tekeningen in het menu; "Leeg vel op schaal" mag weg als het niet gebruikt wordt.
+- Eerdere tekeningen: bestand per tekening in IndexedDB `f:<naam>|<grootte>` (laatste 12, `bewaarBestand`), naast `last`. `st._t` = laatst bewerkt, `st._h` = hoogte. Luchtfoto zonder bewaard bestand: `eerderLucht` haalt hem opnieuw op (`luchtTekenen`) en neemt metingen mee via RD (`luchtPending.carry`, `oudKey` wordt opgeruimd).
+- Open ideeën: "Leeg vel op schaal" mag weg als het niet gebruikt wordt.

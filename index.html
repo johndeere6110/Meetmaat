@@ -272,7 +272,10 @@ input[type="number"], input[type="text"], .nm {
 .ppres:empty { display: none; }
 .dh { font-size: 11.5px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 6px 0 -4px; font-weight: 600; }
 #settings { width: min(560px, calc(100% - 24px)); max-height: calc(100% - 24px); padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); }
-#settings::backdrop, #luchtDlg::backdrop, #leegDlg::backdrop { background: rgba(0,0,0,.5); }
+#settings::backdrop, #luchtDlg::backdrop, #leegDlg::backdrop, #eerderDlg::backdrop { background: rgba(0,0,0,.5); }
+#eerderDlg { width: min(560px, calc(100% - 24px)); max-height: calc(100% - 24px); padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); }
+#eerderList .btns button { min-height: 44px; }
+#eerderList .nu { font-size: 13px; color: var(--muted); }
 #leegDlg { width: min(440px, calc(100% - 24px)); padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); }
 #luchtDlg { width: min(520px, calc(100% - 24px)); max-height: calc(100% - 24px); padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); }
 #luchtRes button { text-align: left; }
@@ -296,7 +299,7 @@ input[type="number"], input[type="text"], .nm {
 .setbody { padding: 12px 16px 18px; display: grid; gap: 18px; }
 .setbody section { display: grid; gap: 10px; }
 a.btn.ghostlink { background: transparent; color: var(--ink); text-decoration: none; }
-@media (max-width: 640px) { #settings { width: 100%; max-width: 100%; height: 100%; max-height: 100%; margin: 0; border-radius: 0; } }
+@media (max-width: 640px) { #settings, #eerderDlg { width: 100%; max-width: 100%; height: 100%; max-height: 100%; margin: 0; border-radius: 0; } }
 .titlelbl { display: grid; gap: 3px; font-size: 12.5px; font-weight: 500; }
 .titlelbl input { font: 500 15px var(--body); color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 7px 9px; min-width: 0; }
 .titlelbl .hint { font-weight: 400; }
@@ -433,6 +436,15 @@ details.meer[open] summary { padding-bottom: 4px; }
   </div>
 </dialog>
 
+<dialog id="eerderDlg" aria-labelledby="eerderTitle">
+  <div class="sethead"><h2 id="eerderTitle">Eerdere tekeningen</h2><button type="button" class="ghost" id="eerderClose">Sluiten</button></div>
+  <div class="setbody">
+    <div class="sand">
+      <p class="hint" id="eerderMsg" style="margin:0"></p>
+      <ul class="pplist" id="eerderList"></ul>
+    </div>
+  </div>
+</dialog>
 <dialog id="leegDlg" aria-labelledby="leegTitle">
   <div class="sethead"><h2 id="leegTitle">Leeg vel op schaal</h2><button type="button" class="ghost" id="leegClose">Sluiten</button></div>
   <div class="setbody">
@@ -501,7 +513,8 @@ details.meer[open] summary { padding-bottom: 4px; }
           <button type="button" class="mi" id="luchtBtn">Luchtfoto ophalen<small>adres of je locatie, meteen op schaal</small></button>
           <button type="button" class="mi" id="luchtBijBtn" hidden>Deze luchtfoto bijschuiven of draaien<small>zelfde plek, metingen gaan mee</small></button>
           <button type="button" class="mi" id="leegBtn">Leeg vel op schaal<small>zonder tekening, met een raster</small></button>
-          <span class="tmf">Je huidige tekening blijft bewaard: open hetzelfde bestand later weer, dan staan je metingen er nog.</span>
+          <button type="button" class="mi" id="eerderBtn">Eerdere tekeningen<small>terug naar een tekening met je metingen</small></button>
+          <span class="tmf">Je huidige tekening blijft bewaard: je vindt hem terug onder Eerdere tekeningen.</span>
         </div>
       </div>
       <label class="btn filebtn ghostbtn" title="Foto of screenshot uit je galerij (of met de camera)">Foto<input id="photo" type="file" accept="image/*" aria-label="Foto uit galerij"></label>
@@ -860,7 +873,8 @@ const IDB = {
   },
   get(k) { return this.run("readonly", s => s.get(k)); },
   put(k, v) { return this.run("readwrite", s => s.put(v, k)); },
-  del(k) { return this.run("readwrite", s => s.delete(k)); }
+  del(k) { return this.run("readwrite", s => s.delete(k)); },
+  keys() { return this.run("readonly", s => s.getAllKeys()); }
 };
 const recToFile = r => new File([r.blob], r.name, { type: r.type || "" });
 
@@ -1639,6 +1653,7 @@ function armed(btn, fn) {
 function save() {
   if (img.sample || !img.key) return;
   st._w = img.w;                       // breedte van de ingelezen tekening: andere apparaten kunnen anders inlezen
+  st._h = img.h; st._t = Date.now();   // hoogte en laatst bewerkt (voor Eerdere tekeningen)
   try { localStorage.setItem("meetmaat:" + img.key, JSON.stringify(st)); } catch (e) {}
 }
 // Alle punten en maten omrekenen als de tekening op een andere resolutie is ingelezen (ander apparaat)
@@ -3396,36 +3411,41 @@ async function luchtBronRes(x, y) {
   return 0.08;
 }
 // Luchtfoto ophalen: PDOK levert max. 2000 × 2000 px per keer, dus groter in stukken (tegels)
+// Luchtfoto van PDOK tekenen: midden (RD), draaiing (rad), meter per pixel, breedte in px. Geeft een JPEG terug.
+async function luchtTekenen(cx, cy, a, mpp, W, zeg) {
+  const ca = Math.cos(a), sa = Math.sin(a);
+  // PDOK levert noord boven en max. 2000 px per keer: haal een (groter) recht stuk in tegels op en teken die gedraaid
+  const M = Math.ceil(W * (Math.abs(ca) + Math.abs(sa))), t = Math.ceil(M / 1990), tile = Math.ceil(M / t);
+  const bx0 = cx - tile * t * mpp / 2, byTop = cy + tile * t * mpp / 2;
+  const c = document.createElement("canvas"); c.width = W; c.height = W;
+  const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, W, W);
+  g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high";
+  let n = 0;
+  for (let j = 0; j < t; j++) for (let i = 0; i < t; i++) {
+    zeg(`Luchtfoto ophalen… ${++n} van ${t * t}`);
+    // 1 pixel extra rondom, zodat er geen naadjes tussen de tegels komen
+    const minx = bx0 + i * tile * mpp - mpp, maxy = byTop - j * tile * mpp + mpp, w = (tile + 2) * mpp;
+    const url = `${PDOK_WMS}?service=WMS&version=1.3.0&request=GetMap&layers=Actueel_orthoHR&styles=&crs=EPSG:28992&bbox=${minx.toFixed(3)},${(maxy - w).toFixed(3)},${(minx + w).toFixed(3)},${maxy.toFixed(3)}&width=${tile + 2}&height=${tile + 2}&format=image/jpeg`;
+    const res = await fetch(url);
+    if (!res.ok || !/^image\//.test(res.headers.get("content-type") || "")) throw new Error("PDOK gaf geen foto terug");
+    const bmp = await createImageBitmap(await res.blob());
+    const ex = (minx - cx) / mpp, ey = (maxy - cy) / mpp;
+    g.setTransform(ca, sa, -sa, ca, W / 2 + ex * ca + ey * sa, W / 2 + ex * sa - ey * ca);
+    g.drawImage(bmp, 0, 0);
+  }
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  zeg("Openen…");
+  return await new Promise(r => c.toBlob(r, "image/jpeg", 0.9));
+}
 $("luchtGo").addEventListener("click", async () => {
   if (!luchtPlek) return;
   const msg0 = $("luchtMsg"); msg0.textContent = "Kijken hoe scherp de foto hier is…"; $("luchtGo").disabled = true;
   const bron = await luchtBronRes(luchtPlek.x, luchtPlek.y);
   const size = +$("luchtSize").value, mpp = Math.max(bron, size / 4000), W = Math.round(size / mpp);
-  const cx = luchtPlek.x, cy = luchtPlek.y, a = luchtA * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
-  // PDOK levert noord boven en max. 2000 px per keer: haal een (groter) recht stuk in tegels op en teken die gedraaid
-  const M = Math.ceil(W * (Math.abs(ca) + Math.abs(sa))), t = Math.ceil(M / 1990), tile = Math.ceil(M / t);
-  const bx0 = cx - tile * t * mpp / 2, byTop = cy + tile * t * mpp / 2;
+  const cx = luchtPlek.x, cy = luchtPlek.y, a = luchtA * Math.PI / 180;
   const msg = $("luchtMsg"), b = $("luchtGo"); b.disabled = true;
   try {
-    const c = document.createElement("canvas"); c.width = W; c.height = W;
-    const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, W, W);
-    g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high";
-    let n = 0;
-    for (let j = 0; j < t; j++) for (let i = 0; i < t; i++) {
-      msg.textContent = `Luchtfoto ophalen… ${++n} van ${t * t}`;
-      // 1 pixel extra rondom, zodat er geen naadjes tussen de tegels komen
-      const minx = bx0 + i * tile * mpp - mpp, maxy = byTop - j * tile * mpp + mpp, w = (tile + 2) * mpp;
-      const url = `${PDOK_WMS}?service=WMS&version=1.3.0&request=GetMap&layers=Actueel_orthoHR&styles=&crs=EPSG:28992&bbox=${minx.toFixed(3)},${(maxy - w).toFixed(3)},${(minx + w).toFixed(3)},${maxy.toFixed(3)}&width=${tile + 2}&height=${tile + 2}&format=image/jpeg`;
-      const res = await fetch(url);
-      if (!res.ok || !/^image\//.test(res.headers.get("content-type") || "")) throw new Error("PDOK gaf geen foto terug");
-      const bmp = await createImageBitmap(await res.blob());
-      const ex = (minx - cx) / mpp, ey = (maxy - cy) / mpp;
-      g.setTransform(ca, sa, -sa, ca, W / 2 + ex * ca + ey * sa, W / 2 + ex * sa - ey * ca);
-      g.drawImage(bmp, 0, 0);
-    }
-    g.setTransform(1, 0, 0, 1, 0, 0);
-    msg.textContent = "Openen…";
-    const blob = await new Promise(r => c.toBlob(r, "image/jpeg", 0.9));
+    const blob = await luchtTekenen(cx, cy, a, mpp, W, t => { msg.textContent = t; });
     const naam = luchtPlek.naam.replace(/[\\/:*?"<>|]+/g, "_");
     const file = new File([blob], `Luchtfoto ${naam} ${size} m.jpg`, { type: "image/jpeg" });
     luchtPending = { name: file.name, mmPerPx: mpp * 1000, wPx: W, bron, geo: { cx, cy, mpp, a }, title: `Luchtfoto ${luchtPlek.naam}` };
@@ -4219,7 +4239,7 @@ async function openFile(f, fromStore) {
   }
   if (looksPdf && f.type !== "application/pdf" && !/\.pdf$/i.test(f.name)) f = new File([f], f.name + ".pdf", { type: "application/pdf" });
   fileMeta = { name: f.name, size: f.size }; curFile = f;
-  if (!fromStore) IDB.put("last", { name: f.name, type: f.type, size: f.size, blob: new Blob([f], { type: f.type }) }).catch(() => {});
+  if (!fromStore) { IDB.put("last", { name: f.name, type: f.type, size: f.size, blob: new Blob([f], { type: f.type }) }).catch(() => {}); bewaarBestand(f); }
   const isPdf = f.type === "application/pdf" || /\.pdf$/i.test(f.name);
   showBanner(`Bezig met openen: <b>${esc(f.name)}</b> (${nl(f.size / 1024, 0)} kB)…`);
   $("loading").hidden = false;
@@ -4262,11 +4282,14 @@ async function openFile(f, fromStore) {
         let mee = 0;
         if (L.carry && !st.items.length) {
           // metingen van de vorige luchtfoto omrekenen naar deze (via de RD-coördinaten)
-          const S = L.carry, OG = L.carryG, [ow, oh] = L.carryWH;
+          const S = Object.assign(blank(), L.carry), OG = L.carryG, [ow, oh] = L.carryWH;
+          S.sand = Object.assign(sandDefaults(), S.sand || {}); if (!Array.isArray(S.pp)) S.pp = [];
           const NG = { cx: L.geo.cx, cy: L.geo.cy, s: L.geo.mpp / sc, a: L.geo.a };
           mapState(S, p => rdToPx(NG, img.w, img.h, pxToRd(OG, ow, oh, p)), OG.s / NG.s);
-          delete S.mmPerPx; delete S._w;
+          delete S.mmPerPx; delete S._w; delete S._h;
           st = S; mee = st.items.length;
+          // terughalen via Eerdere tekeningen: de oude ingang is nu overbodig
+          if (L.oudKey && L.oudKey !== img.key) { try { localStorage.removeItem("meetmaat:" + L.oudKey); } catch (e) {} }
         }
         if (!st.mmPerPx) {
           st.mmPerPx = L.mmPerPx / sc;
@@ -4286,6 +4309,103 @@ async function openFile(f, fromStore) {
     showBanner(esc(msg), true);
   } finally { $("loading").hidden = true; }
 }
+/* ---------- Eerdere tekeningen: lijst, openen, luchtfoto opnieuw ophalen ---------- */
+// Elke geopende tekening wordt zelf bewaard in IndexedDB ("f:<naam>|<grootte>"), de laatste 12. De metingen staan
+// per tekening in localStorage (meetmaat:<naam|grootte|pN>), die blijven altijd. Is het bestand er niet meer, dan kan
+// een luchtfoto opnieuw opgehaald worden (st.geo: plek, scherpte, draaiing) en gaan de metingen mee via RD.
+const BESTAND_MAX = 12;
+const bestandKey = (name, size) => "f:" + name + "|" + size;
+async function bewaarBestand(f) {
+  try {
+    await IDB.put(bestandKey(f.name, f.size), { name: f.name, type: f.type, size: f.size, blob: new Blob([f], { type: f.type }), ts: Date.now() });
+    const fk = ((await IDB.keys()) || []).filter(k => typeof k === "string" && k.startsWith("f:"));
+    if (fk.length <= BESTAND_MAX) return;
+    const recs = await Promise.all(fk.map(async k => ({ k, ts: ((await IDB.get(k)) || {}).ts || 0 })));
+    recs.sort((a, b) => b.ts - a.ts).slice(BESTAND_MAX).forEach(r => IDB.del(r.k).catch(() => {}));
+  } catch (e) {}
+}
+function tekeningenLijst() {
+  const out = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (!k || !k.startsWith("meetmaat:") || !k.includes("|") || k.endsWith("|vorige")) continue;
+    const key = k.slice(9), m = /^(.*)\|(\d+)(?:\|p(\d+))?$/.exec(key); if (!m) continue;
+    let S = null; try { S = JSON.parse(localStorage.getItem(k)); } catch (e) {}
+    if (!S || !Array.isArray(S.items)) continue;
+    const n = S.items.length, pp = (S.pp || []).length;
+    if (!n && !pp && key !== img.key) continue;          // er is niks mee gedaan
+    out.push({ key, name: m[1], size: +m[2], page: m[3] ? +m[3] : 0, S, n, pp });
+  }
+  return out.sort((a, b) => (b.key === img.key) - (a.key === img.key) || (b.S._t || 0) - (a.S._t || 0));
+}
+let eerderRijen = [];
+async function renderEerder() {
+  const L = tekeningenLijst(), msg = $("eerderMsg");
+  let keys = [], last = null;
+  try { keys = (await IDB.keys()) || []; last = await IDB.get("last"); } catch (e) {}
+  const heeft = e => keys.includes(bestandKey(e.name, e.size)) || !!(last && last.name === e.name && last.size === e.size);
+  eerderRijen = L.map(e => Object.assign(e, { bestand: heeft(e), lucht: !!(e.S.geo && e.S.geo.crs === "EPSG:28992") }));
+  msg.textContent = L.length ? "Je tekeningen met metingen op deze telefoon, laatst bewerkt bovenaan." : "Nog geen tekeningen met metingen.";
+  $("eerderList").innerHTML = eerderRijen.map((e, i) => {
+    const titel = (e.S.title && e.S.title.trim()) || e.name.replace(/\.(pdf|jpe?g|png|webp)$/i, "");
+    const wat = [`${e.n} meting${e.n === 1 ? "" : "en"}`, e.pp ? `${e.pp} peilpunt${e.pp === 1 ? "" : "en"}` : "", e.lucht ? "luchtfoto" : e.page ? `blad ${e.page}` : "", e.S._t ? ago(e.S._t) : ""].filter(Boolean).join(" · ");
+    const nu = e.key === img.key;
+    const knop = nu ? `<span class="nu">staat nu open</span>`
+      : e.bestand ? `<button type="button" data-e="open">Openen</button>`
+      : e.lucht ? `<button type="button" data-e="lucht">Luchtfoto opnieuw ophalen</button>`
+      : `<span class="hint">Bestand niet meer bewaard. Open <b>${esc(e.name)}</b> opnieuw via PDF of foto openen: je metingen komen vanzelf terug.</span>`;
+    return `<li data-i="${i}"><div class="pph"><strong>${esc(titel)}</strong></div><div class="ppm">${esc(wat)}</div>
+      <div class="btns">${knop}${nu ? "" : `<button type="button" class="ghost" data-e="weg">Weghalen</button>`}</div><p class="hint" data-msg style="margin:0"></p></li>`;
+  }).join("");
+}
+async function eerderOpen(e) {
+  let rec = null;
+  try { rec = await IDB.get(bestandKey(e.name, e.size)); } catch (er) {}
+  if (!rec) { try { const r = await IDB.get("last"); if (r && r.name === e.name && r.size === e.size) rec = r; } catch (er) {} }
+  if (!rec || !rec.blob) { toast("Het bestand is niet meer bewaard."); return renderEerder(); }
+  $("eerderDlg").close();
+  await openFile(recToFile(rec));
+  if (e.page > 1 && pdfDoc && e.page <= pdfDoc.numPages) { pageNo = e.page; $("page").value = String(e.page); await renderPdfPage(); }
+}
+// Luchtfoto opnieuw ophalen: zelfde plek, scherpte, grootte en draaiing; metingen gaan mee via RD
+async function eerderLucht(e, zeg) {
+  const S = JSON.parse(JSON.stringify(e.S));
+  const ow = S._w || (S.calib && S.calib.b && S.calib.b.x) || 0, oh = S._h || ow;   // luchtfoto's zijn vierkant
+  if (!ow) { zeg("Dit lukt niet: de maat van de oude foto is onbekend."); return; }
+  const OG = geoNorm(S.geo, ow, oh), mpp = S.geo.mpp, size = ow * OG.s, W = Math.round(size / mpp);
+  if (!(mpp > 0) || !(W > 10)) { zeg("Dit lukt niet: de ligging van de oude foto is onbekend."); return; }
+  const titel = (S.title && S.title.trim()) || "Luchtfoto";
+  const naam = titel.replace(/^Luchtfoto /, "").replace(/[\\/:*?"<>|]+/g, "_");
+  const blob = await luchtTekenen(OG.cx, OG.cy, OG.a, mpp, W, zeg);
+  const file = new File([blob], `Luchtfoto ${naam} ${Math.round(size)} m.jpg`, { type: "image/jpeg" });
+  luchtPending = { name: file.name, mmPerPx: mpp * 1000, wPx: W, bron: mpp, geo: { cx: OG.cx, cy: OG.cy, mpp, a: OG.a }, title: titel,
+    carry: S, carryG: OG, carryWH: [ow, oh], oudKey: e.key };
+  $("eerderDlg").close();
+  await openFile(file);
+}
+$("eerderBtn").addEventListener("click", () => {
+  tekMenu(false);
+  const d = $("eerderDlg"); try { d.showModal(); } catch (e) { d.setAttribute("open", ""); }
+  renderEerder();
+});
+$("eerderClose").addEventListener("click", () => $("eerderDlg").close());
+$("eerderDlg").addEventListener("click", e => { if (e.target === $("eerderDlg")) $("eerderDlg").close(); });
+$("eerderList").addEventListener("click", async ev => {
+  const b = ev.target.closest("[data-e]"), li = ev.target.closest("[data-i]"); if (!b || !li) return;
+  const e = eerderRijen[+li.dataset.i]; if (!e) return;
+  const zeg = t => { li.querySelector("[data-msg]").textContent = t; };
+  if (b.dataset.e === "open") { b.disabled = true; await eerderOpen(e); b.disabled = false; }
+  else if (b.dataset.e === "lucht") {
+    if (navigator.onLine === false) { zeg("Geen internet. Probeer het straks opnieuw."); return; }
+    b.disabled = true;
+    try { await eerderLucht(e, zeg); } catch (er) { zeg("Ophalen lukte niet: " + (er && er.message ? er.message : er) + ". Is er internet?"); }
+    b.disabled = false;
+  } else if (b.dataset.e === "weg") armed(b, async () => {
+    try { localStorage.removeItem("meetmaat:" + e.key); } catch (er) {}
+    if (!eerderRijen.some(x => x !== e && x.name === e.name && x.size === e.size)) IDB.del(bestandKey(e.name, e.size)).catch(() => {});
+    renderEerder();
+  });
+});
 // Menu "Tekening": nieuwe tekening uit een bestand, luchtfoto of leeg vel
 function tekMenu(open) { $("tekMenu").hidden = !open; $("tekBtn").setAttribute("aria-expanded", open); }
 $("tekBtn").addEventListener("click", e => { e.stopPropagation(); $("luchtBijBtn").hidden = !luchtCur(); tekMenu($("tekMenu").hidden); });
