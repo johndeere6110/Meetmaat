@@ -509,7 +509,7 @@ details.meer[open] summary { padding-bottom: 4px; }
         <button type="button" class="btn" id="tekBtn" aria-haspopup="true" aria-expanded="false" title="Nieuwe tekening: PDF of foto, luchtfoto of een leeg vel">Tekening ▾</button>
         <div class="tekmenu" id="tekMenu" hidden>
           <span class="tmh">Nieuwe tekening</span>
-          <label class="mi filebtn">PDF of foto openen<small>ook een .meetmaat-bestand</small><input id="file" type="file" aria-label="PDF of foto openen"></label>
+          <label class="mi filebtn">PDF of foto openen<small>ook DXF (GPS-tekening) of .meetmaat</small><input id="file" type="file" aria-label="PDF of foto openen"></label>
           <button type="button" class="mi" id="luchtBtn">Luchtfoto ophalen<small>adres of je locatie, meteen op schaal</small></button>
           <button type="button" class="mi" id="luchtBijBtn" hidden>Deze luchtfoto bijschuiven of draaien<small>zelfde plek, metingen gaan mee</small></button>
           <button type="button" class="mi" id="leegBtn">Leeg vel op schaal<small>zonder tekening, met een raster</small></button>
@@ -919,9 +919,11 @@ function nearestPile(p, maxD = Infinity) {
   return best && bd <= maxD ? best : null;
 }
 function snap(p) {
-  if (!pilesOn || !piles.length || tool === "calib") return p;
-  const q = nearestPile(p, 14 / T.s);
-  return q ? { x: q.x, y: q.y } : p;
+  if (tool === "calib") return p;
+  const q = pilesOn && piles.length ? nearestPile(p, 14 / T.s) : null;
+  if (q) return { x: q.x, y: q.y };
+  const d = dxfSnapPt(p, 12 / T.s);            // DXF: vastklikken op hoeken, eindpunten en losse punten
+  return d ? { x: d.x, y: d.y } : p;
 }
 // Automatisch ijken: maatgetallen in de PDF koppelen aan hun maatlijn en hulplijnen
 async function autoScale(page, vp) {
@@ -1948,7 +1950,7 @@ function drawOverlay() {
     `<circle class="hd ${cls}" cx="${p.x}" cy="${p.y}" r="${6 * k}"/><circle class="ptc" cx="${p.x}" cy="${p.y}" r="${1.3 * k}"/><circle class="hit" data-h="${id}" cx="${p.x}" cy="${p.y}" r="${16 * k}"/>`;
   let s = "";
 
-  if (st.calib && !st.calib.scale && !st.calib.lucht && !st.calib.leeg) {
+  if (st.calib && !st.calib.scale && !st.calib.lucht && !st.calib.leeg && !st.calib.dxf) {
     const { a, b, mm } = st.calib;
     s += `<path class="halo" d="${P([a, b])}"/><path class="cal" d="${P([a, b])}"/>`;
     s += label((a.x + b.x) / 2, (a.y + b.y) / 2 - 9 * k, `IJk ${fmtMM(mm)}`, "cal");
@@ -2060,6 +2062,10 @@ function drawOverlay() {
     const q = nearestPile(hover, 14 / T.s);
     if (q) s += `<circle class="pl" cx="${q.x}" cy="${q.y}" r="${pileR + 7 * k}" style="stroke-width:${3 * k}px;opacity:1"/>`;
   }
+  if (hover && dxfSnapG && tool !== "pan" && tool !== "calib") {
+    const q = !(pilesOn && piles.length && nearestPile(hover, 14 / T.s)) && dxfSnapPt(hover, 12 / T.s);
+    if (q) s += `<rect x="${q.x - 6 * k}" y="${q.y - 6 * k}" width="${12 * k}" height="${12 * k}" style="fill:none;stroke:#e8590c;stroke-width:${2.2 * k}px"/>`;
+  }
 
   if (draft.length) {
     let pts = draft.slice();
@@ -2150,6 +2156,13 @@ function renderCal() {
   const sc = st.calib && st.calib.scale;
   if (st.calib && st.calib.leeg) {
     c.innerHTML = `<span class="big">Leeg vel op schaal</span><span>1 hokje = ${nl0(st.calib.raster || 5)} m · 1 pixel = ${nl(st.mmPerPx / 10, 1)} cm</span><span class="hint">Dit vel heeft een vaste schaal, ijken is niet nodig.</span>`;
+    return;
+  }
+  if (st.calib && st.calib.dxf) {
+    const C = st.calib, eh = { 1: "meter", 0.001: "mm", 0.01: "cm" }[C.eenheid] || "", rd = C.rd && dxfDoc;
+    c.innerHTML = `<span class="big">Op schaal via de DXF</span><span>${C.rd ? "Ligt in RD (Rijksdriehoek)" : `Tekening in ${eh}${C.geraden ? " (geraden)" : ""}`} · 1 pixel = ${nl(st.mmPerPx / 10, 1)} cm</span>
+      <span class="hint">Maten komen recht uit de tekening, ijken is niet nodig.${C.geraden ? " Er stond niet in welke maat de tekening heeft: meet één maat na die je kent. Klopt hij niet, ijk dan zelf met <b>IJken</b>." : ""}${C.rd ? " Je locatie (GPS) en hoogtes (AHN) werken hier ook." : ""}</span>
+      <div class="btns">${rd ? `<button type="button" class="ghost" data-cal="dxflucht" aria-pressed="${!!dxfDoc.foto}">${dxfDoc.foto ? "Luchtfoto weghalen" : "Luchtfoto eronder"}</button>` : ""}<button type="button" class="ghost" data-cal="dxfsnap" aria-pressed="${dxfSnapOn}">Vastklikken op hoeken: ${dxfSnapOn ? "aan" : "uit"}</button></div>`;
     return;
   }
   if (st.calib && st.calib.lucht) {
@@ -2857,6 +2870,8 @@ $("calinfo").addEventListener("click", e => {
     return;
   }
   if (b.dataset.cal === "lucht") { luchtDialog(true); return; }
+  if (b.dataset.cal === "dxflucht") { b.disabled = true; dxfLucht(!(dxfDoc && dxfDoc.foto)); return; }
+  if (b.dataset.cal === "dxfsnap") { dxfSnapOn = !dxfSnapOn; renderCal(); drawOverlay(); toast(dxfSnapOn ? "Vastklikken aan" : "Vastklikken uit"); return; }
   if (b.dataset.cal === "clear") {
     if (!calArmed) { b.textContent = "Zeker? Tik nogmaals"; calArmed = setTimeout(() => { calArmed = null; renderCal(); }, 3000); return; }
     clearTimeout(calArmed); calArmed = null;
@@ -4230,11 +4245,16 @@ async function importMeetmaat(f) {
 async function openFile(f, fromStore) {
   // Op inhoud herkennen, niet op naam of type: WhatsApp en andere apps veranderen die soms
   let head = "";
-  try { head = await f.slice(0, 16).text(); } catch (e) {}
+  try { head = await f.slice(0, 32).text(); } catch (e) {}
   if (/^\s*\{/.test(head)) return importMeetmaat(f);
+  if (/^AC10\d\d/.test(head) || /\.dwg$/i.test(f.name)) {
+    showBanner(`<b>${esc(f.name)}</b> is een DWG (AutoCAD). Die kan Meetmaat niet openen. Vraag de tekenaar om een <b>DXF</b> of PDF, of sla hem zelf op als DXF.`, true, 9000);
+    return;
+  }
+  const looksDxf = /\.dxf$/i.test(f.name) || /^\s*(0\s*\r?\n\s*SECTION|999\s*\r?\n)/.test(head) || /^AutoCAD Binary DXF/.test(head);
   const looksPdf = head.startsWith("%PDF");
-  if (!looksPdf && !/^image\//.test(f.type) && !/\.(png|jpe?g|webp|gif|bmp|heic)$/i.test(f.name) && !/\.pdf$/i.test(f.name) && f.type !== "application/pdf") {
-    showBanner(`<b>${esc(f.name)}</b> kan Meetmaat niet openen. Kies een PDF, een foto of screenshot, of een bestand dat met <b>Delen met metingen</b> is gemaakt.`, true, 8000);
+  if (!looksPdf && !looksDxf && !/^image\//.test(f.type) && !/\.(png|jpe?g|webp|gif|bmp|heic)$/i.test(f.name) && !/\.pdf$/i.test(f.name) && f.type !== "application/pdf") {
+    showBanner(`<b>${esc(f.name)}</b> kan Meetmaat niet openen. Kies een PDF, een DXF, een foto of screenshot, of een bestand dat met <b>Delen met metingen</b> is gemaakt.`, true, 8000);
     return;
   }
   if (looksPdf && f.type !== "application/pdf" && !/\.pdf$/i.test(f.name)) f = new File([f], f.name + ".pdf", { type: "application/pdf" });
@@ -4243,8 +4263,10 @@ async function openFile(f, fromStore) {
   const isPdf = f.type === "application/pdf" || /\.pdf$/i.test(f.name);
   showBanner(`Bezig met openen: <b>${esc(f.name)}</b> (${nl(f.size / 1024, 0)} kB)…`);
   $("loading").hidden = false;
+  if (!looksDxf) { dxfDoc = null; dxfSnapG = null; }
   try {
-    if (isPdf) {
+    if (looksDxf) await dxfOpen(f);
+    else if (isPdf) {
       if (!window.pdfjsLib) throw new Error("De PDF-lezer is niet geladen. Herlaad de pagina, of open een screenshot of foto van de tekening.");
       const buf = await f.arrayBuffer();
       pdfDoc = await pdfjsLib.getDocument({ data: buf, isEvalSupported: false, disableFontFace: true }).promise;
@@ -4309,6 +4331,321 @@ async function openFile(f, fromStore) {
     showBanner(esc(msg), true);
   } finally { $("loading").hidden = true; }
 }
+/* ---------- DXF (tekening voor de Leica of andere GPS): lijnen, punten en teksten, op schaal; in RD ook met GPS en luchtfoto ---------- */
+// dxfDoc = de ingelezen tekening van nu (alleen in het geheugen); st.calib.dxf = deze tekening is een DXF
+let dxfDoc = null, dxfSnapOn = true;
+const DXF_UNIT = { 1: 0.0254, 2: 0.3048, 4: 0.001, 5: 0.01, 6: 1, 7: 1000, 14: 0.1 };
+// AutoCAD-kleurnummer → kleur (1-9 vast, 10-249 kleurwiel, 250-255 grijs)
+function dxfAci(i) {
+  const vast = { 1: "#ff0000", 2: "#ffff00", 3: "#00ff00", 4: "#00ffff", 5: "#0000ff", 6: "#ff00ff", 7: "#000000", 8: "#808080", 9: "#c0c0c0" };
+  if (vast[i]) return vast[i];
+  if (i >= 250 && i <= 255) { const g = [51, 80, 105, 130, 190, 255][i - 250]; return `rgb(${g},${g},${g})`; }
+  if (i >= 10 && i <= 249) {
+    const h = Math.floor((i - 10) / 10) * 15, k = (i - 10) % 10, v = [1, 1, .8, .8, .6, .6, .5, .5, .3, .3][k], s = k % 2 ? .5 : 1;
+    const f = n => { const q = (n + h / 60) % 6; return Math.round(255 * v * (1 - s * Math.max(0, Math.min(q, 4 - q, 1)))); };
+    return `rgb(${f(5)},${f(3)},${f(1)})`;
+  }
+  return "#000000";
+}
+// Lichte kleuren (geel, wit) zie je niet op wit papier: donkerder maken
+function dxfInkt(c) {
+  const m = /^#(..)(..)(..)$/.exec(c), r = m ? [m[1], m[2], m[3]].map(h => parseInt(h, 16)) : (c.match(/\d+/g) || [0, 0, 0]).map(Number);
+  const L = (0.3 * r[0] + 0.59 * r[1] + 0.11 * r[2]) / 255;
+  const f = L > 0.6 ? 0.6 / L : 1;
+  return `rgb(${r.map(v => Math.round(v * f)).join(",")})`;
+}
+function dxfTekst(t) {
+  return String(t || "").replace(/\\P/g, "\n").replace(/\\~/g, " ").replace(/\\S([^^;]*)\^([^;]*);/g, "$1/$2")
+    .replace(/\\[ACcFfHhQqTtWwp][^;\\]*;/g, "").replace(/\\[LlOoKkNn]/g, "").replace(/[{}]/g, "").replace(/\\\\/g, "\\")
+    .replace(/%%[cC]/g, "Ø").replace(/%%[dD]/g, "°").replace(/%%[pP]/g, "±").replace(/%%[uUoO]/g, "");
+}
+// Inlezen: groepcode/waarde-paren → lagen, blokken en tekenstukken (in wereldcoördinaten)
+function dxfParse(txt) {
+  const L = txt.split(/\r\n|\r|\n/), P = [];
+  for (let i = 0; i + 1 < L.length; i += 2) { const c = parseInt(L[i], 10); if (isNaN(c)) { i--; continue; } P.push([c, L[i + 1]]); }
+  const hdr = {}, layers = {}, blocks = {}, ents = [];
+  let i = 0, sec = "";
+  // één entiteit lezen vanaf P[i] (code 0)
+  const lees = () => { const e = { type: P[i][1].trim(), g: [] }; i++; while (i < P.length && P[i][0] !== 0) { e.g.push(P[i]); i++; } return e; };
+  let blk = null;
+  while (i < P.length) {
+    const [c, v] = P[i];
+    if (c !== 0) { i++; continue; }
+    const t = v.trim();
+    if (t === "SECTION") { i++; sec = P[i] && P[i][0] === 2 ? P[i][1].trim() : ""; i++; continue; }
+    if (t === "ENDSEC") { sec = ""; i++; continue; }
+    if (t === "EOF") break;
+    if (sec === "HEADER") { i++; continue; }
+    const e = lees();
+    if (sec === "TABLES" && e.type === "LAYER") {
+      const naam = (e.g.find(q => q[0] === 2) || [, ""])[1].trim(), col = +((e.g.find(q => q[0] === 62) || [, 7])[1]), fl = +((e.g.find(q => q[0] === 70) || [, 0])[1]);
+      const tc = e.g.find(q => q[0] === 420);
+      layers[naam.toUpperCase()] = { col: Math.abs(col) || 7, rgb: tc ? +tc[1] : null, uit: col < 0 || (fl & 1) === 1 };
+    } else if (sec === "BLOCKS") {
+      if (e.type === "BLOCK") { blk = { name: (e.g.find(q => q[0] === 2) || [, ""])[1].trim(), bx: dxfNum(e, 10), by: dxfNum(e, 20), ents: [] }; blocks[blk.name.toUpperCase()] = blk; }
+      else if (e.type === "ENDBLK") blk = null;
+      else if (blk) blk.ents.push(e);
+    } else if (sec === "ENTITIES") ents.push(e);
+  }
+  // kopgegevens apart (eenheden): $INSUNITS staat als code 9 met de waarde in code 70
+  for (let j = 0; j < P.length && j < 20000; j++) {
+    if (P[j][0] === 9) { const k = P[j][1].trim(); if (P[j + 1]) hdr[k] = P[j + 1][1].trim(); }
+    if (P[j][0] === 0 && P[j][1].trim() === "ENDSEC") break;
+  }
+  return { hdr, layers, blocks, ents };
+}
+function dxfNum(e, c, d = 0) { const q = e.g.find(x => x[0] === c); const n = q ? parseFloat(q[1]) : NaN; return isNaN(n) ? d : n; }
+function dxfStr(e, c, d = "") { const q = e.g.find(x => x[0] === c); return q ? q[1] : d; }
+// Tekenstukken maken: lijnen {p:[[x,y]..], dicht, kl}, teksten {x,y,h,r,t,ha,va,kl}, punten [x,y]
+function dxfBouw(D) {
+  const lijnen = [], teksten = [], punten = [], vast = [];
+  const OCS = new Set(["CIRCLE", "ARC", "LWPOLYLINE", "POLYLINE", "TEXT", "ATTRIB", "INSERT", "SOLID", "TRACE"]);
+  const mul = (m, n) => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
+  const kleur = (e, laag, ouder) => {
+    const tc = e.g.find(q => q[0] === 420);
+    if (tc) { const n = +tc[1]; return `rgb(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255})`; }
+    const c = dxfNum(e, 62, 256);
+    if (c === 0) return ouder || "#000000";
+    if (c === 256 || isNaN(c)) { const l = D.layers[laag.toUpperCase()]; if (!l) return ouder || "#000000"; return l.rgb != null ? `rgb(${(l.rgb >> 16) & 255},${(l.rgb >> 8) & 255},${l.rgb & 255})` : dxfAci(l.col); }
+    return dxfAci(Math.abs(c));
+  };
+  const boog = (cx, cy, r, a0, a1, out) => {   // graden, linksom
+    while (a1 <= a0) a1 += 360;
+    const n = Math.max(4, Math.ceil((a1 - a0) / 6));
+    for (let k = 0; k <= n; k++) { const a = (a0 + (a1 - a0) * k / n) * Math.PI / 180; out.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]); }
+    return out;
+  };
+  // punten met bulge (bogen in polylijnen)
+  const bulgeLijn = (vs, dicht) => {
+    const out = [], n = vs.length;
+    for (let k = 0; k < n; k++) {
+      const [x, y, b] = vs[k]; out.push([x, y]);
+      if (!b || (k === n - 1 && !dicht)) continue;
+      const [x2, y2] = vs[(k + 1) % n], d = Math.hypot(x2 - x, y2 - y); if (!d) continue;
+      const th = 4 * Math.atan(b), r = d / (2 * Math.sin(th / 2)), mx = (x + x2) / 2, my = (y + y2) / 2;
+      const h = r * Math.cos(th / 2), ux = -(y2 - y) / d, uy = (x2 - x) / d, cx = mx + ux * h, cy = my + uy * h;
+      const a0 = Math.atan2(y - cy, x - cx), m = Math.max(2, Math.ceil(Math.abs(th) / (Math.PI / 30)));
+      const rr = Math.abs(r);
+      for (let s = 1; s < m; s++) { const a = a0 + th * s / m; out.push([cx + rr * Math.cos(a), cy + rr * Math.sin(a)]); }
+    }
+    return out;
+  };
+  let teller = 0;
+  const loop = (ents, M, ouderLaag, ouderKl, diep) => {
+    for (let k = 0; k < ents.length; k++) {
+      const e = ents[k];
+      if (++teller > 400000) return;
+      if (dxfNum(e, 67) === 1) continue;                                   // papierruimte (kader, titelblok)
+      let laag = dxfStr(e, 8, "0").trim(); if (laag === "0" && ouderLaag) laag = ouderLaag;
+      const lg = D.layers[laag.toUpperCase()]; if (lg && lg.uit) continue;
+      if (dxfNum(e, 60) === 1) continue;
+      const kl = kleur(e, laag, ouderKl);
+      const t = e.type, ocs = OCS.has(t) && dxfNum(e, 230, 1) < 0 ? -1 : 1;  // gespiegeld vlak: x omdraaien
+      const T = (x, y) => [M[0] * x * ocs + M[2] * y + M[4], M[1] * x * ocs + M[3] * y + M[5]];
+      const lijn = (pts, dicht, echt) => { if (pts.length < 2) return; lijnen.push({ p: pts.map(q => T(q[0], q[1])), dicht, kl }); (echt || pts).forEach(q => vast.push(T(q[0], q[1]))); };
+      if (t === "LINE") lijn([[dxfNum(e, 10), dxfNum(e, 20)], [dxfNum(e, 11), dxfNum(e, 21)]]);
+      else if (t === "LWPOLYLINE") {
+        const vs = []; let cur = null;
+        for (const [c, v] of e.g) { if (c === 10) { cur = [parseFloat(v), 0, 0]; vs.push(cur); } else if (c === 20 && cur) cur[1] = parseFloat(v); else if (c === 42 && cur) cur[2] = parseFloat(v); }
+        const dicht = (dxfNum(e, 70) & 1) === 1;
+        lijn(bulgeLijn(vs, dicht), dicht, vs);
+      } else if (t === "POLYLINE") {
+        const fl = dxfNum(e, 70), vs = [];
+        while (k + 1 < ents.length && ents[k + 1].type === "VERTEX") { const v = ents[++k]; if (dxfNum(v, 70) & 128) continue; vs.push([dxfNum(v, 10), dxfNum(v, 20), dxfNum(v, 42)]); }
+        if (k + 1 < ents.length && ents[k + 1].type === "SEQEND") k++;
+        if (fl & (16 | 64)) continue;                                      // vlakkennet: overslaan
+        lijn(bulgeLijn(vs, (fl & 1) === 1), (fl & 1) === 1, vs);
+      } else if (t === "CIRCLE") lijn(boog(dxfNum(e, 10), dxfNum(e, 20), dxfNum(e, 40), 0, 360, []), true, [[dxfNum(e, 10), dxfNum(e, 20)]]);
+      else if (t === "ARC") { const b = boog(dxfNum(e, 10), dxfNum(e, 20), dxfNum(e, 40), dxfNum(e, 50), dxfNum(e, 51), []); lijn(b, false, [b[0], b[b.length - 1], [dxfNum(e, 10), dxfNum(e, 20)]]); }
+      else if (t === "ELLIPSE") {
+        const cx = dxfNum(e, 10), cy = dxfNum(e, 20), ax = dxfNum(e, 11), ay = dxfNum(e, 21), q = dxfNum(e, 40, 1);
+        let p0 = dxfNum(e, 41, 0), p1 = dxfNum(e, 42, 2 * Math.PI); while (p1 <= p0) p1 += 2 * Math.PI;
+        const n = Math.max(8, Math.ceil((p1 - p0) / (Math.PI / 30))), out = [];
+        for (let s = 0; s <= n; s++) { const u = p0 + (p1 - p0) * s / n, c = Math.cos(u), sn = Math.sin(u); out.push([cx + ax * c - ay * q * sn, cy + ay * c + ax * q * sn]); }
+        lijn(out, false, [out[0], out[out.length - 1], [cx, cy]]);
+      } else if (t === "SPLINE") {
+        const fit = [], ctl = []; let cur = null;
+        for (const [c, v] of e.g) { if (c === 11) { cur = [parseFloat(v), 0]; fit.push(cur); } else if (c === 21 && cur) cur[1] = parseFloat(v); }
+        cur = null;
+        for (const [c, v] of e.g) { if (c === 10) { cur = [parseFloat(v), 0]; ctl.push(cur); } else if (c === 20 && cur) cur[1] = parseFloat(v); }
+        const sp = fit.length > 1 ? fit : ctl; lijn(sp, (dxfNum(e, 70) & 1) === 1, [sp[0], sp[sp.length - 1]]);
+      } else if (t === "SOLID" || t === "TRACE" || t === "3DFACE") {
+        const vlg = t === "3DFACE" ? [[10, 20], [11, 21], [12, 22], [13, 23]] : [[10, 20], [11, 21], [13, 23], [12, 22]];
+        lijn(vlg.map(([a, b]) => [dxfNum(e, a), dxfNum(e, b)]), true);
+      } else if (t === "POINT") { const p = T(dxfNum(e, 10), dxfNum(e, 20)); punten.push({ p, kl }); vast.push(p); }
+      else if (t === "TEXT" || t === "ATTRIB" || t === "MTEXT") {
+        if (t === "ATTRIB" && (dxfNum(e, 70) & 1)) continue;               // verborgen attribuut
+        let x = dxfNum(e, 10), y = dxfNum(e, 20), r = dxfNum(e, 50) * Math.PI / 180, ha = 0, va = 0, s;
+        if (t === "MTEXT") {
+          s = e.g.filter(q => q[0] === 3).map(q => q[1]).join("") + dxfStr(e, 1);
+          const dx = dxfNum(e, 11, NaN); if (!isNaN(dx)) r = Math.atan2(dxfNum(e, 21), dx);
+          const ap = dxfNum(e, 71, 1); ha = (ap - 1) % 3; va = [3, 2, 1][Math.floor((ap - 1) / 3)];
+        } else {
+          s = dxfStr(e, 1); ha = dxfNum(e, 72); va = dxfNum(e, t === "ATTRIB" ? 74 : 73);
+          if ((ha || va) && e.g.some(q => q[0] === 11)) { x = dxfNum(e, 11); y = dxfNum(e, 21); }
+          if (ha === 3 || ha === 5) ha = 0; if (ha === 4) { ha = 1; va = 2; }
+        }
+        s = dxfTekst(s).trim(); if (!s) continue;
+        const p = T(x, y), sc = Math.hypot(M[0], M[1]) || 1;
+        teksten.push({ x: p[0], y: p[1], h: dxfNum(e, 40, 1) * sc, r: (ocs < 0 ? Math.PI - r : r) + Math.atan2(M[1], M[0]), t: s, ha, va, kl });
+      } else if ((t === "INSERT" || t === "DIMENSION") && diep < 8) {
+        const b = D.blocks[dxfStr(e, 2).trim().toUpperCase()];
+        if (b) {
+          let N = M;
+          if (t === "INSERT") {
+            const sx = dxfNum(e, 41, 1), sy = dxfNum(e, 42, 1), a = dxfNum(e, 50) * Math.PI / 180, c = Math.cos(a), s2 = Math.sin(a);
+            N = mul(M, [ocs, 0, 0, 1, 0, 0]);
+            N = mul(N, [c * sx, s2 * sx, -s2 * sy, c * sy, dxfNum(e, 10), dxfNum(e, 20)]);
+            N = mul(N, [1, 0, 0, 1, -b.bx, -b.by]);
+          }
+          loop(b.ents, N, laag, kl, diep + 1);
+        }
+        if (t === "INSERT") {   // attributen (teksten) bij het blok
+          while (k + 1 < ents.length && (ents[k + 1].type === "ATTRIB" || ents[k + 1].type === "SEQEND")) {
+            const a = ents[++k]; if (a.type === "SEQEND") break;
+            loop([a], M, laag, kl, diep + 1);
+          }
+        }
+      }
+    }
+  };
+  loop(D.ents, [1, 0, 0, 1, 0, 0], "", "", 0);
+  return { lijnen, teksten, punten, vast };
+}
+// Grens van de tekening: losse verdwaalde stukken ver weg tellen niet mee
+function dxfGrens(B) {
+  const xs = [], ys = [];
+  B.lijnen.forEach(l => l.p.forEach(q => { xs.push(q[0]); ys.push(q[1]); }));
+  B.punten.forEach(q => { xs.push(q.p[0]); ys.push(q.p[1]); });
+  B.teksten.forEach(q => { xs.push(q.x); ys.push(q.y); });
+  const ok = (a) => a.filter(v => isFinite(v)).sort((p, q) => p - q);
+  const X = ok(xs), Y = ok(ys); if (!X.length) return null;
+  const rand = a => {
+    const lo = a[0], hi = a[a.length - 1], p1 = a[Math.floor(a.length * 0.005)], p9 = a[Math.ceil(a.length * 0.995) - 1];
+    if (hi - lo > 4 * Math.max(p9 - p1, 1e-9)) { const m = (p9 - p1) * 0.05; return [p1 - m, p9 + m]; }
+    return [lo, hi];
+  };
+  const [x0, x1] = rand(X), [y0, y1] = rand(Y);
+  return { x0, x1, y0, y1 };
+}
+const dxfIsRd = (g, u) => { const cx = (g.x0 + g.x1) / 2 * u, cy = (g.y0 + g.y1) / 2 * u; return cx > -7000 && cx < 300000 && cy > 289000 && cy < 629000 && (g.x1 - g.x0) * u < 60000; };
+// Tekening klaarzetten: eenheid, RD of niet, schaal (m per pixel) en canvasgrootte
+function dxfLeg(txt, name) {
+  const D = dxfParse(txt), B = dxfBouw(D), g = dxfGrens(B);
+  if (!g || !B.lijnen.length && !B.punten.length && !B.teksten.length) throw new Error("In deze DXF staan geen lijnen, punten of teksten die Meetmaat kan tekenen.");
+  const ins = parseInt(D.hdr.$INSUNITS, 10);
+  let u, geraden = false, rd = true;
+  if (dxfIsRd(g, 1)) u = 1;                      // RD in meters (ook als de eenheid in het bestand anders zegt)
+  else if (dxfIsRd(g, 0.001)) u = 0.001;         // RD in mm
+  else { rd = false; u = DXF_UNIT[ins]; if (!u) { geraden = true; u = Math.max(g.x1 - g.x0, g.y1 - g.y0) > 3000 ? 0.001 : 1; } }
+  const Wm = Math.max((g.x1 - g.x0) * u, 0.5), Hm = Math.max((g.y1 - g.y0) * u, 0.5), pad = 0.04 * Math.max(Wm, Hm) + 0.5;
+  const fijn = 0.01, s = Math.min(1, canvasLimits((Wm + 2 * pad) / fijn, (Hm + 2 * pad) / fijn)), mpp = fijn / s;
+  const W = Math.max(50, Math.round((Wm + 2 * pad) / mpp)), H = Math.max(50, Math.round((Hm + 2 * pad) / mpp));
+  const x0 = g.x0 * u - pad, yTop = g.y1 * u + pad;
+  return { B, u, geraden, rd, mpp, W, H, x0, yTop, cx: x0 + W * mpp / 2, cy: yTop - H * mpp / 2, name, foto: null };
+}
+const dxfPx = (d, x, y) => [(x * d.u - d.x0) / d.mpp, (d.yTop - y * d.u) / d.mpp];
+// Tekenen op het canvas (met of zonder luchtfoto eronder)
+function dxfTeken(d) {
+  cv.width = d.W; cv.height = d.H;
+  const g = cv.getContext("2d");
+  g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = "#ffffff"; g.fillRect(0, 0, d.W, d.H);
+  const foto = d.foto;
+  if (foto) {
+    g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high";
+    const k = foto.mpp / d.mpp, w = foto.bmp.width * k;
+    g.drawImage(foto.bmp, d.W / 2 - w / 2, d.H / 2 - w / 2, w, w);
+    g.fillStyle = "rgba(255,255,255,.18)"; g.fillRect(0, 0, d.W, d.H);
+  }
+  const lw = Math.max(1.4, Math.min(4, 0.025 / d.mpp));
+  g.lineJoin = "round"; g.lineCap = "round";
+  const pad = l => { g.beginPath(); l.p.forEach((q, i) => { const [x, y] = dxfPx(d, q[0], q[1]); i ? g.lineTo(x, y) : g.moveTo(x, y); }); if (l.dicht) g.closePath(); };
+  if (foto) { g.strokeStyle = "rgba(255,255,255,.85)"; g.lineWidth = lw + 2.4; d.B.lijnen.forEach(l => { pad(l); g.stroke(); }); }
+  g.lineWidth = lw;
+  d.B.lijnen.forEach(l => { pad(l); g.strokeStyle = foto ? l.kl : dxfInkt(l.kl); g.stroke(); });
+  const kr = Math.max(3, 0.06 / d.mpp);
+  d.B.punten.forEach(q => {
+    const [x, y] = dxfPx(d, q.p[0], q.p[1]);
+    g.beginPath(); g.moveTo(x - kr, y); g.lineTo(x + kr, y); g.moveTo(x, y - kr); g.lineTo(x, y + kr);
+    if (foto) { g.strokeStyle = "rgba(255,255,255,.85)"; g.lineWidth = lw + 2.4; g.stroke(); }
+    g.strokeStyle = foto ? q.kl : dxfInkt(q.kl); g.lineWidth = lw; g.stroke();
+  });
+  d.B.teksten.forEach(q => {
+    const hp = q.h * d.u / d.mpp; if (hp < 2.5) return;
+    const [x, y] = dxfPx(d, q.x, q.y);
+    g.save(); g.translate(x, y); g.rotate(-q.r);
+    g.font = `${hp}px Arial, sans-serif`; g.textAlign = ["left", "center", "right"][q.ha] || "left";
+    const regels = q.t.split("\n"), lh = hp * 1.35, tot = (regels.length - 1) * lh;
+    const y0 = q.va === 3 ? hp : q.va === 2 ? hp / 2 - tot / 2 : q.va === 1 ? -tot : -tot;
+    g.textBaseline = "alphabetic";
+    regels.forEach((r, j) => {
+      if (foto) { g.strokeStyle = "rgba(255,255,255,.85)"; g.lineWidth = Math.max(2, hp / 6); g.strokeText(r, 0, y0 + j * lh); }
+      g.fillStyle = foto ? q.kl : dxfInkt(q.kl); g.fillText(r, 0, y0 + j * lh);
+    });
+    g.restore();
+  });
+  dxfSnapBouw(d);
+}
+// Vastklikken: hoekpunten, eindpunten en losse punten van de tekening (in canvaspixels, in een raster)
+let dxfSnapG = null;
+function dxfSnapBouw(d) {
+  const G = new Map(), add = (x, y) => { const k = `${Math.floor(x / PG)},${Math.floor(y / PG)}`; if (!G.has(k)) G.set(k, []); G.get(k).push({ x, y }); };
+  d.B.vast.slice(0, 400000).forEach(q => { const [x, y] = dxfPx(d, q[0], q[1]); if (x >= 0 && y >= 0 && x <= d.W && y <= d.H) add(x, y); });
+  dxfSnapG = G;
+}
+function dxfSnapPt(p, maxD) {
+  if (!dxfSnapG || !dxfSnapOn || !dxfDoc || !(st.calib && st.calib.dxf)) return null;
+  const cx = Math.floor(p.x / PG), cy = Math.floor(p.y / PG), R = Math.ceil(maxD / PG);
+  let best = null, bd = maxD;
+  for (let i = cx - R; i <= cx + R; i++) for (let j = cy - R; j <= cy + R; j++) {
+    const a = dxfSnapG.get(`${i},${j}`); if (!a) continue;
+    for (const q of a) { const dd = Math.hypot(q.x - p.x, q.y - p.y); if (dd < bd) { bd = dd; best = q; } }
+  }
+  return best;
+}
+async function dxfOpen(f) {
+  let buf = await f.arrayBuffer(), txt = new TextDecoder("utf-8").decode(buf);
+  if (/AutoCAD Binary DXF/.test(txt.slice(0, 40))) throw new Error("dit is een binaire DXF. Sla hem op als gewone (ASCII) DXF en probeer opnieuw.");
+  if ((txt.match(/\uFFFD/g) || []).length > 3) txt = new TextDecoder("windows-1252").decode(buf);
+  buf = null;
+  const d = dxfLeg(txt, f.name);
+  pdfDoc = null; pdfVp = null; pdfPage = null; fillCache = null; strokeCache = null; pdfAreas = {}; codeLabels = []; hideSharp(); $("page").hidden = true;
+  dxfDoc = d;
+  dxfTeken(d);
+  setPiles([], 0);
+  setImage(`${f.name}|${f.size}`, f.name, false);
+  // de tekening bepaalt de schaal; alleen bij een zelf geijkte DXF (eenheid geraden) blijft die ijking staan
+  if (!st.calib || st.calib.dxf) {
+    st.mmPerPx = d.mpp * 1000;
+    st.calib = { a: { x: 0, y: 0 }, b: { x: img.w, y: 0 }, mm: img.w * st.mmPerPx, dxf: true, rd: d.rd, eenheid: d.u, geraden: d.geraden };
+    if (d.rd) st.geo = { crs: "EPSG:28992", pxScale: 1, mpp: d.mpp, cx: d.cx, cy: d.cy, a: 0 }; else delete st.geo;
+    save();
+  }
+  renderTitle(); syncSandInputs(); renderAll();
+  setTool("dist");
+  const eh = { 1: "m", 0.001: "mm", 0.01: "cm" }[d.u] || "";
+  showBanner(`<b>${esc(st.title || f.name)}</b> geopend en <b>meteen op schaal</b>${d.rd ? ": hij ligt in RD, dus je locatie (GPS) en de luchtfoto kunnen erop" : d.geraden ? `. Er stond niet in welke maat de tekening heeft; ik ga uit van ${eh}. Meet één maat na die je kent` : ""}. Punten klikken vast op de hoeken van de tekening.`, false, 9000);
+  if (d.rd) ahnSync();
+  if (d.rd && st.dxfLucht) dxfLucht(true);
+}
+// Luchtfoto onder de DXF (alleen bij RD): ophalen, tekening er bovenop; canvas blijft even groot, metingen blijven staan
+async function dxfLucht(aan) {
+  const d = dxfDoc; if (!d || !d.rd) return;
+  st.dxfLucht = !!aan; save();
+  if (!aan) { d.foto = null; dxfTeken(d); drawOverlay(); renderCal(); return; }
+  if (navigator.onLine === false) { toast("Geen internet: de luchtfoto kan nu niet worden opgehaald."); renderCal(); return; }
+  const side = Math.max(d.W, d.H) * d.mpp, mpp = Math.max(0.05, side / 4000), W = Math.ceil(side / mpp);
+  $("loading").hidden = false;
+  try {
+    toast("Luchtfoto ophalen…");
+    const blob = await luchtTekenen(d.cx, d.cy, 0, mpp, W, () => {});
+    if (dxfDoc !== d) return;
+    d.foto = { bmp: await createImageBitmap(blob), mpp };
+    dxfTeken(d); drawOverlay();
+    toast("Luchtfoto eronder gezet (PDOK)");
+  } catch (e) { toast("Luchtfoto ophalen lukte niet. Is er internet?"); }
+  finally { $("loading").hidden = true; renderCal(); }
+}
 /* ---------- Eerdere tekeningen: lijst, openen, luchtfoto opnieuw ophalen ---------- */
 // Elke geopende tekening wordt zelf bewaard in IndexedDB ("f:<naam>|<grootte>"), de laatste 12. De metingen staan
 // per tekening in localStorage (meetmaat:<naam|grootte|pN>), die blijven altijd. Is het bestand er niet meer, dan kan
@@ -4344,16 +4681,16 @@ async function renderEerder() {
   let keys = [], last = null;
   try { keys = (await IDB.keys()) || []; last = await IDB.get("last"); } catch (e) {}
   const heeft = e => keys.includes(bestandKey(e.name, e.size)) || !!(last && last.name === e.name && last.size === e.size);
-  eerderRijen = L.map(e => Object.assign(e, { bestand: heeft(e), lucht: !!(e.S.geo && e.S.geo.crs === "EPSG:28992") }));
+  eerderRijen = L.map(e => Object.assign(e, { bestand: heeft(e), lucht: !!(e.S.geo && e.S.geo.crs === "EPSG:28992" && !(e.S.calib && e.S.calib.dxf)) }));
   msg.textContent = L.length ? "Je tekeningen met metingen op deze telefoon, laatst bewerkt bovenaan." : "Nog geen tekeningen met metingen.";
   $("eerderList").innerHTML = eerderRijen.map((e, i) => {
-    const titel = (e.S.title && e.S.title.trim()) || e.name.replace(/\.(pdf|jpe?g|png|webp)$/i, "");
-    const wat = [`${e.n} meting${e.n === 1 ? "" : "en"}`, e.pp ? `${e.pp} peilpunt${e.pp === 1 ? "" : "en"}` : "", e.lucht ? "luchtfoto" : e.page ? `blad ${e.page}` : "", e.S._t ? ago(e.S._t) : ""].filter(Boolean).join(" · ");
+    const titel = (e.S.title && e.S.title.trim()) || e.name.replace(/\.(pdf|jpe?g|png|webp|dxf)$/i, "");
+    const wat = [`${e.n} meting${e.n === 1 ? "" : "en"}`, e.pp ? `${e.pp} peilpunt${e.pp === 1 ? "" : "en"}` : "", e.lucht ? "luchtfoto" : e.S.calib && e.S.calib.dxf ? "DXF" : e.page ? `blad ${e.page}` : "", e.S._t ? ago(e.S._t) : ""].filter(Boolean).join(" · ");
     const nu = e.key === img.key;
     const knop = nu ? `<span class="nu">staat nu open</span>`
       : e.bestand ? `<button type="button" data-e="open">Openen</button>`
       : e.lucht ? `<button type="button" data-e="lucht">Luchtfoto opnieuw ophalen</button>`
-      : `<span class="hint">Bestand niet meer bewaard. Open <b>${esc(e.name)}</b> opnieuw via PDF of foto openen: je metingen komen vanzelf terug.</span>`;
+      : `<span class="hint">Bestand niet meer bewaard. Open <b>${esc(e.name)}</b> opnieuw via Tekening openen: je metingen komen vanzelf terug.</span>`;
     return `<li data-i="${i}"><div class="pph"><strong>${esc(titel)}</strong></div><div class="ppm">${esc(wat)}</div>
       <div class="btns">${knop}${nu ? "" : `<button type="button" class="ghost" data-e="weg">Weghalen</button>`}</div><p class="hint" data-msg style="margin:0"></p></li>`;
   }).join("");
@@ -4408,7 +4745,7 @@ $("eerderList").addEventListener("click", async ev => {
 });
 // Menu "Tekening": nieuwe tekening uit een bestand, luchtfoto of leeg vel
 function tekMenu(open) { $("tekMenu").hidden = !open; $("tekBtn").setAttribute("aria-expanded", open); }
-$("tekBtn").addEventListener("click", e => { e.stopPropagation(); $("luchtBijBtn").hidden = !luchtCur(); tekMenu($("tekMenu").hidden); });
+$("tekBtn").addEventListener("click", e => { e.stopPropagation(); $("luchtBijBtn").hidden = !luchtCur() || !!(st.calib && st.calib.dxf); tekMenu($("tekMenu").hidden); });
 document.addEventListener("click", e => { if (!$("tekMenu").hidden && !e.target.closest(".tekwrap")) tekMenu(false); });
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("tekMenu").hidden) tekMenu(false); });
 $("file").addEventListener("change", () => tekMenu(false));
