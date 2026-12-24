@@ -384,6 +384,7 @@ details.meer[open] summary { padding-bottom: 4px; }
 #ov .pp.empty { fill: none; stroke: var(--paper-ink); stroke-dasharray: calc(4px * var(--k)) calc(3px * var(--k)); opacity: .7; }
 #ov .pp.cur { stroke: var(--paper-ink); stroke-width: calc(3.5px * var(--k)); stroke-dasharray: none; opacity: 1; }
 #ov .lb.pv { fill: var(--paper-ink); }
+  #grpSend:disabled { opacity: .4; cursor: not-allowed; }
 </style>
 <script src="vendor/pdf.min.js"></script>
 </head>
@@ -2968,7 +2969,7 @@ async function renderPdfPage() {
 const GRP_KEY = "meetmaat:groep", GRP_SEEN = "meetmaat:gezien";
 // Vaste web-app van de groep (Google-script van de eigenaar); een andere link kan bij Instellingen
 const GRP_URL_VAST = "https://script.google.com/macros/s/AKfycbyHYtGu2AOAR28jzpUDGD1N4uS1oQglB_MZerpbbTP26gK3MWSnJQRagNC2LC4qXczR/exec";
-let grp = {}, grpList = [], grpLeden = [], grpBusy = false, grpErr = "", grpBadCode = false;
+let grp = {}, grpList = [], grpLeden = [], grpBusy = false, grpSending = false, grpErr = "", grpBadCode = false;
 const grpNotified = new Set();      // per keer openen één melding per nieuwe tekening
 try { grp = JSON.parse(localStorage.getItem(GRP_KEY) || "{}") || {}; } catch (e) { grp = {}; }
 if (!grp.url) grp.url = GRP_URL_VAST;
@@ -2976,6 +2977,52 @@ const grpOk = () => !!(grp.url && grp.code && grp.naam);
 const grpSaveCfg = () => { try { localStorage.setItem(GRP_KEY, JSON.stringify(grp)); } catch (e) {} };
 const grpSeen = () => { try { return JSON.parse(localStorage.getItem(GRP_SEEN) || "[]"); } catch (e) { return []; } };
 const grpMarkSeen = id => { const s = grpSeen(); if (!s.includes(id)) { s.push(id); try { localStorage.setItem(GRP_SEEN, JSON.stringify(s.slice(-300))); } catch (e) {} } };
+// Groepsbeheer (afspraak: groep/BEHEER-AFSPRAAK.md in de Perceelkaart): het script kent elke telefoon aan een vaste id en
+// kan hem laten wachten, alleen laten kijken of blokkeren. Een fout is nooit een lege groep: wat er is blijft staan.
+const GRP_APP = "meetmaat:apparaat";
+let grpAppId = "", grpStaat = "";   // grpStaat: "" (mag alles), "wacht", "kijken" of "geblokkeerd"
+function grpApparaat() {
+  let id = ""; try { id = localStorage.getItem(GRP_APP) || ""; } catch (e) {}
+  if (!id) {
+    id = grpAppId || "m" + Array.from(crypto.getRandomValues(new Uint8Array(10)), b => b.toString(16).padStart(2, "0")).join("");
+    try { localStorage.setItem(GRP_APP, id); } catch (e) {}
+  }
+  return grpAppId = id;
+}
+grpApparaat();
+// Toestel kort, zodat de beheerder ziet wie er bij komt ("Android 14 · SM-S911B", "iPhone · iOS 18", "Windows · pc")
+let toestelInfo = {};
+const toestelKlaar = Promise.race([new Promise(r => setTimeout(r, 1000)), (async () => {
+  try { toestelInfo = await navigator.userAgentData.getHighEntropyValues(["model", "platformVersion"]) || {}; } catch (e) {}
+})()]);
+function toestelTxt() {
+  const ua = navigator.userAgent || ""; let m = /Android (\d+(\.\d+)?)/.exec(ua);
+  if (m) {   // Chrome zegt altijd "Android 10; K": de echte versie en het model komen uit userAgentData
+    const v = parseInt(toestelInfo.platformVersion, 10) || m[1], model = String(toestelInfo.model || "").trim();
+    return `Android ${v}${model ? " · " + model : ""}`.slice(0, 60);
+  }
+  if (/iPhone|iPad/.test(ua)) { m = /OS (\d+)[_\d]* like Mac/.exec(ua); return (/iPad/.test(ua) ? "iPad" : "iPhone") + (m ? " · iOS " + m[1] : ""); }
+  if (/Macintosh/.test(ua)) return navigator.maxTouchPoints > 1 ? "iPad" : "Mac";
+  if (/Windows/.test(ua)) return "Windows · pc";
+  return /Linux/.test(ua) ? "Linux" : "onbekend";
+}
+// Bij elke aanvraag mee: wie en welke telefoon
+const grpWie = async () => { await toestelKlaar; return { apparaat: grpApparaat(), naam: grp.naam, toestel: toestelTxt() }; };
+const grpGet = async (o, asText) => grpFetch(new URLSearchParams(Object.assign({ code: grp.code }, await grpWie(), o)).toString(), null, asText);
+// Let op: bij "stuur" is naam de naam van de tekening (zo kent het script hem al); wie het is staat dan in van
+const grpPost = async o => grpFetch("", { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(Object.assign({ code: grp.code }, await grpWie(), o)) });
+const GRP_STAAT_TXT = {
+  wacht: "Wacht op goedkeuring van de beheerder: die heeft een melding gekregen. Zodra je bent toegestaan, kun je hier tekeningen sturen en openen. Wat op je telefoon staat blijft gewoon staan.",
+  kijken: "Je mag nog alleen kijken: wat je hier verandert gaat pas naar de groep als de beheerder je toestaat. Tekeningen openen kan wel, versturen en weghalen nog niet.",
+  geblokkeerd: "Deze telefoon mag niet (meer) meedoen met de groep. Vraag het de beheerder. Wat op je telefoon staat blijft gewoon staan."
+};
+// Fout uit het script → status onthouden en tekst voor op het scherm
+function grpFout(r, anders) {
+  const f = r && r.fout;
+  if (f === "code") { grpBadCode = true; return "De groepscode klopt niet."; }
+  if (GRP_STAAT_TXT[f]) { grpStaat = f; return GRP_STAAT_TXT[f]; }
+  return f === "weg" ? "Deze tekening staat niet meer in de groep." : anders;
+}
 const isMine = x => (x.van || "").toLowerCase() === (grp.naam || "").toLowerCase();
 const forMe = x => !isMine(x) && (/^iedereen$/i.test(x.naar || "") || (x.naar || "").toLowerCase() === (grp.naam || "").toLowerCase());
 async function grpFetch(qs, opts, asText) {
@@ -2991,10 +3038,13 @@ async function grpRefresh(quiet) {
   if (navigator.onLine === false) { grpErr = "Geen internet. Probeer het straks opnieuw."; return renderGrp(); }
   grpBusy = true; grpErr = ""; renderGrp();
   try {
-    const r = await grpFetch("a=lijst&code=" + encodeURIComponent(grp.code) + "&wie=" + encodeURIComponent(grp.naam));
-    grpBadCode = !r.ok && r.fout === "code";
-    if (!r.ok) grpErr = grpBadCode ? "De groepscode klopt niet." : "Ophalen lukte niet.";
+    const r = await grpGet({ a: "lijst", wie: grp.naam });
+    grpBadCode = false;
+    if (!r.ok) { const t = grpFout(r, "Ophalen lukte niet. Probeer het zo nog eens."); if (!GRP_STAAT_TXT[r.fout]) grpErr = t; }
     else {
+      const was = grpStaat;
+      grpStaat = r.alleenKijken ? "kijken" : "";
+      if (was && !grpStaat) toast("De beheerder heeft je toegestaan: je doet mee met de groep.");
       grpList = r.lijst || [];
       if (Array.isArray(r.leden)) grpLeden = r.leden;
       const nieuw = grpList.filter(x => forMe(x) && !grpSeen().includes(x.id) && !grpNotified.has(x.id));
@@ -3022,7 +3072,9 @@ function renderGrp() {
   $("sum-send").textContent = !ok ? "geen groep" : grpBadCode ? "code klopt niet" : grp.naam;
   $("sum-send").classList.toggle("warn", grpBadCode);
   if (notSet) return;
-  $("grpWho").innerHTML = `Jij bent <b>${esc(grp.naam)}</b>.${grpBusy ? " Bezig…" : ""}${grpErr ? ` <span style="color:var(--warn)">${esc(grpErr)}</span>` : ""}`;
+  const dicht = grpStaat === "wacht" || grpStaat === "geblokkeerd";
+  $("grpSend").disabled = !!grpStaat || grpSending;
+  $("grpWho").innerHTML = `Jij bent <b>${esc(grp.naam)}</b>.${grpBusy ? " Bezig…" : ""}${grpStaat ? ` <span style="color:var(--warn)">${GRP_STAAT_TXT[grpStaat]}</span>` : ""}${grpErr ? ` <span style="color:var(--warn)">${esc(grpErr)}</span>` : ""}`;
   // keuzelijst: iedereen + alle leden van de groep (en wie al eens iets stuurde, voor een oud script zonder ledenlijst)
   const me = grp.naam.toLowerCase(), seenN = new Set(), names = [];
   [...grpLeden, ...grpList.flatMap(x => [x.van, x.naar])].forEach(n => { const k = (n || "").toLowerCase(); if (n && k !== "iedereen" && k !== me && !seenN.has(k)) { seenN.add(k); names.push(n); } });
@@ -3033,12 +3085,12 @@ function renderGrp() {
   const seen = grpSeen(), mine = grpList.filter(forMe), out = grpList.filter(isMine);
   const row = (x, own) => `<li data-gid="${esc(x.id)}"><div class="pph"><strong>${esc(x.naam)}</strong>${!own && !seen.includes(x.id) ? `<span class="ppv" style="color:var(--mark);font-size:13px">nieuw</span>` : ""}</div>
     <div class="ppm">${own ? `naar ${esc(x.naar)}` : `van ${esc(x.van)}${/^iedereen$/i.test(x.naar) ? " · voor iedereen" : ""}`} · ${x.metingen} meting${x.metingen === 1 ? "" : "en"} · ${ago(x.tijd)} · ${nl(x.grootte / 1048576, 1)} MB</div>
-    <div class="btns">${own ? "" : `<button type="button" data-ga="open">Openen</button>`}<button type="button" class="ghost" data-ga="del">Weghalen</button></div></li>`;
-  $("grpIn").innerHTML = mine.length ? mine.map(x => row(x, false)).join("") : `<li class="ppm" style="border-style:dashed">${grpBusy ? "Bezig met ophalen…" : "Niks nieuws voor jou."}</li>`;
+    <div class="btns">${own ? "" : `<button type="button" data-ga="open">Openen</button>`}${grpStaat ? "" : `<button type="button" class="ghost" data-ga="del">Weghalen</button>`}</div></li>`;
+  $("grpIn").innerHTML = mine.length ? mine.map(x => row(x, false)).join("") : `<li class="ppm" style="border-style:dashed">${grpBusy ? "Bezig met ophalen…" : grpStaat === "wacht" ? "Je ziet hier tekeningen zodra de beheerder je toestaat." : dicht ? "Je krijgt geen tekeningen van de groep." : "Niks nieuws voor jou."}</li>`;
   $("grpOut").innerHTML = out.length ? out.map(x => row(x, true)).join("") : `<li class="ppm" style="border-style:dashed">Nog niks verstuurd.</li>`;
   const n = mine.filter(x => !seen.includes(x.id)).length;
-  $("sum-send").textContent = n ? `${n} nieuw` : grp.naam;
-  $("sum-send").classList.toggle("warn", !!n);
+  $("sum-send").textContent = grpStaat === "wacht" ? "wacht op goedkeuring" : dicht ? "geblokkeerd" : n ? `${n} nieuw` : grpStaat ? "alleen kijken" : grp.naam;
+  $("sum-send").classList.toggle("warn", !!n || !!grpStaat);
 }
 $("drawTitle").addEventListener("input", e => {
   if (img.sample || !img.w) return;
@@ -3059,10 +3111,11 @@ $("grpSave").addEventListener("click", async () => {
   if (lm) { try { const q = new URLSearchParams(code.slice(code.indexOf("?"))); code = (q.get("groep") || "").trim(); if (q.get("web")) url = q.get("web"); } catch (e) { code = decodeURIComponent(lm[1]); } $("grpCode").value = code; }
   if (!grpUrlOk(url)) { $("grpSetupMsg").textContent = "Plak de web-app-link van het Google-script (begint met https://script.google.com/…)."; return; }
   if (!code || !naam) { $("grpSetupMsg").textContent = "Vul de groepscode en je naam in."; return; }
+  if (code !== grp.code || url !== grp.url) grpStaat = "";
   grp = { url, code, naam }; grpSaveCfg(); grpBadCode = false; $("grpSetupMsg").textContent = "Controleren…";
   await grpRefresh();
-  $("grpSetupMsg").innerHTML = grpErr ? `<span style="color:var(--warn)">${esc(grpErr)}</span>` : "Opgeslagen. De groep werkt.";
-  toast(grpErr ? grpErr : "Groep ingesteld");
+  $("grpSetupMsg").innerHTML = grpErr ? `<span style="color:var(--warn)">${esc(grpErr)}</span>` : grpStaat ? `Opgeslagen. <span style="color:var(--warn)">${GRP_STAAT_TXT[grpStaat]}</span>` : "Opgeslagen. De groep werkt.";
+  toast(grpErr ? grpErr : grpStaat === "wacht" ? "Wacht op goedkeuring van de beheerder" : grpStaat === "geblokkeerd" ? "Deze telefoon mag niet meedoen" : "Groep ingesteld");
 });
 // Instellingen-scherm
 function openSettings(focusId) {
@@ -3081,18 +3134,18 @@ $("grpRefresh").addEventListener("click", () => grpRefresh());
 $("grpSend").addEventListener("click", async () => {
   const msg = $("grpSendMsg"), naar = $("grpTo").value || "iedereen";
   if (!img.w || img.sample) { msg.textContent = "Open eerst je eigen tekening."; return; }
-  const b = $("grpSend"); b.disabled = true; msg.textContent = "Versturen…";
+  const b = $("grpSend"); grpSending = b.disabled = true; msg.textContent = "Versturen…";
   try {
     const file = await buildExport();
     if (!file) { msg.textContent = "De tekening zelf is niet meer bewaard. Open hem opnieuw en probeer het nog eens."; return; }
     msg.textContent = `Versturen… (${nl(file.size / 1048576, 1)} MB, dat kan even duren)`;
-    const r = await grpFetch("", { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ code: grp.code, a: "stuur", van: grp.naam, naar, naam: dispName(), metingen: st.items.length, data: await file.text() }) });
-    if (!r.ok) { msg.textContent = r.fout === "code" ? "De groepscode klopt niet." : "Versturen lukte niet."; if (r.fout === "code") { grpBadCode = true; renderGrp(); } return; }
+    const r = await grpPost({ a: "stuur", van: grp.naam, naar, naam: dispName(), metingen: st.items.length, data: await file.text() });
+    if (!r.ok) { msg.textContent = "Niet verstuurd. " + grpFout(r, "Probeer het zo nog eens."); return; }
     const wie = /^iedereen$/i.test(naar) ? "iedereen" : naar;
     msg.textContent = `Verstuurd naar ${wie}.`; toast(`Verstuurd naar ${wie}`);
     grpRefresh();
   } catch (e) { msg.textContent = "Versturen lukte niet. Is er internet? Probeer het nog eens."; }
-  finally { b.disabled = false; }
+  finally { grpSending = false; b.disabled = false; renderGrp(); }
 });
 $("grpMain").addEventListener("click", async e => {
   const b = e.target.closest("[data-ga]"), li = e.target.closest("[data-gid]"); if (!b || !li) return;
@@ -3100,13 +3153,16 @@ $("grpMain").addEventListener("click", async e => {
   if (b.dataset.ga === "open") {
     b.disabled = true; b.textContent = "Ophalen…";
     try {
-      const txt = await grpFetch("a=haal&id=" + encodeURIComponent(x.id) + "&code=" + encodeURIComponent(grp.code), null, true);
+      const txt = await grpGet({ a: "haal", id: x.id }, true);
+      let f = null; if (txt.length < 500) try { f = JSON.parse(txt); } catch (err) {}
+      if (f && f.ok === false) { toast(grpFout(f, "Ophalen lukte niet. Probeer het zo nog eens.")); renderGrp(); return; }
       grpMarkSeen(x.id);
       await importMeetmaat(new File([txt], x.naam + ".meetmaat", { type: "application/x-meetmaat" }));
       renderGrp(); view.scrollIntoView({ block: "start", behavior: "smooth" });
     } catch (err) { toast("Ophalen lukte niet. Is er internet?"); b.disabled = false; b.textContent = "Openen"; }
   } else if (b.dataset.ga === "del") armed(b, async () => {
-    try { await grpFetch("", { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ code: grp.code, a: "weg", id: x.id }) }); } catch (err) {}
+    let r = null; try { r = await grpPost({ a: "weg", id: x.id }); } catch (err) {}
+    if (!r || !r.ok) { toast(r ? grpFout(r, "Weghalen lukte niet. Probeer het zo nog eens.") : "Weghalen lukte niet. Is er internet?"); renderGrp(); return; }
     grpList = grpList.filter(y => y !== x); renderGrp();
   });
 });
@@ -3121,7 +3177,7 @@ function grpNeemCode(code, url) {
   code = String(code || "").trim().slice(0, 100); url = String(url || "").trim();
   if (!code) return false;
   if (url && !grpUrlOk(url)) url = "";
-  if (code !== grp.code) grpBadCode = false;
+  if (code !== grp.code) { grpBadCode = false; grpStaat = ""; }
   grp = { url: url || GRP_URL_VAST, code, naam: grp.naam || "" }; grpSaveCfg();
   return true;
 }
@@ -3143,7 +3199,7 @@ function grpToonUitnodiging() {
   } else {
     openSettings();
     $("grpSetupMsg").textContent = `Uitnodiging ontvangen. Je zit in de groep als ${grp.naam}. Klopt je naam niet? Pas hem aan en tik op Opslaan.`;
-    grpRefresh().then(() => { if (grpErr) $("grpSetupMsg").innerHTML = `<span style="color:var(--warn)">${esc(grpErr)}</span>`; });
+    grpRefresh().then(() => { const t = grpErr || GRP_STAAT_TXT[grpStaat]; if (t) $("grpSetupMsg").innerHTML = `<span style="color:var(--warn)">${esc(t)}</span>`; });
   }
 }
 // Delen: deelmenu (WhatsApp, mail), anders klembord, anders de link laten zien. Annuleren = niks doen.
@@ -3195,6 +3251,8 @@ const grpLaterUitnodiging = () => { if (grpNeemSeintje()) grpToonUitnodiging(); 
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") grpLaterUitnodiging(); });
 window.addEventListener("storage", e => { if (e.key === GRP_INV && e.newValue) grpLaterUitnodiging(); });
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && grpOk()) grpRefresh(true); });
+// Wacht je nog op de beheerder: elke 2 minuten kijken of je er al in mag
+setInterval(() => { if ((grpStaat === "wacht" || grpStaat === "kijken") && document.visibilityState === "visible" && grpOk()) grpRefresh(true); }, 120000);
 
 /* ---------- Luchtfoto van PDOK (RD-coördinaten, vaste schaal: geen ijking nodig) ---------- */
 const PDOK_LS = "https://api.pdok.nl/bzk/locatieserver/search/v3_1/free";
