@@ -48,7 +48,13 @@
             ".txt",
             "application/octet-stream",
             ".meetmaat",
-            "application/x-meetmaat"
+            "application/x-meetmaat",
+            ".dxf",
+            ".dwg",
+            "image/vnd.dxf",
+            "image/vnd.dwg",
+            "application/dxf",
+            "application/acad"
           ]
         }
       ],
@@ -71,6 +77,17 @@
       "accept": {
         "application/x-meetmaat": [
           ".meetmaat"
+        ]
+      }
+    },
+    {
+      "action": "./",
+      "accept": {
+        "image/vnd.dxf": [
+          ".dxf"
+        ],
+        "image/vnd.dwg": [
+          ".dwg"
         ]
       }
     }

@@ -3,8 +3,11 @@
 //
 // Let op: alle apps op johndeere6110.github.io (Zaaihulp, Perceelkaart, Meetmaat) delen één
 // cache-opslag. Ruim daarom alleen caches op die met "meetmaat-" beginnen.
-const VERSION = "meetmaat-v112";
+const VERSION = "meetmaat-v113";
 const PREFIX = "meetmaat-";
+// DWG-onderdeel (8 MB, vendor/libredwg): eigen cache, blijft bij een nieuwe versie van de app staan.
+// Alleen ophogen als de bestanden in vendor/libredwg veranderen.
+const DWG_CACHE = "meetmaat-dwg-1";
 const CORE = [
   "./",
   "index.html",
@@ -34,7 +37,7 @@ self.addEventListener("install", e => {
 self.addEventListener("activate", e => {
   e.waitUntil(
     caches.keys()
-      .then(keys => Promise.all(keys.filter(k => k.startsWith(PREFIX) && k !== VERSION).map(k => caches.delete(k))))
+      .then(keys => Promise.all(keys.filter(k => k.startsWith(PREFIX) && k !== VERSION && k !== DWG_CACHE).map(k => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -77,6 +80,17 @@ self.addEventListener("fetch", e => {
   }
 
   if (req.method !== "GET") return;
+
+  // DWG-onderdeel: eerst uit de eigen cache (scheelt elke keer 8 MB en werkt offline), anders ophalen en bewaren
+  if (url.pathname.includes("/vendor/libredwg/")) {
+    e.respondWith(caches.open(DWG_CACHE).then(async c => {
+      const m = await c.match(req.url); if (m) return m;
+      const r = await fetch(req.url, { cache: "no-cache" });
+      if (r.ok) e.waitUntil(c.put(req.url, r.clone()).catch(() => {}));
+      return r;
+    }));
+    return;
+  }
 
   // Alles van de app zelf: eerst netwerk (altijd de nieuwste versie, "no-cache" = even navragen bij de server),
   // anders uit de cache. Pagina's bewaren we onder hun bestandsnaam, zodat ?groep= of ?shared=1 offline ook werkt.

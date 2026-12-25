@@ -510,7 +510,7 @@ details.meer[open] summary { padding-bottom: 4px; }
         <button type="button" class="btn" id="tekBtn" aria-haspopup="true" aria-expanded="false" title="Nieuwe tekening: PDF of foto, luchtfoto of een leeg vel">Tekening ▾</button>
         <div class="tekmenu" id="tekMenu" hidden>
           <span class="tmh">Nieuwe tekening</span>
-          <label class="mi filebtn">PDF of foto openen<small>ook DXF (GPS-tekening) of .meetmaat</small><input id="file" type="file" aria-label="PDF of foto openen"></label>
+          <label class="mi filebtn">PDF of foto openen<small>ook DXF, DWG (AutoCAD) of .meetmaat</small><input id="file" type="file" aria-label="PDF of foto openen"></label>
           <button type="button" class="mi" id="luchtBtn">Luchtfoto ophalen<small>adres of je locatie, meteen op schaal</small></button>
           <button type="button" class="mi" id="luchtBijBtn" hidden>Deze luchtfoto bijschuiven of draaien<small>zelfde plek, metingen gaan mee</small></button>
           <button type="button" class="mi" id="leegBtn">Leeg vel op schaal<small>zonder tekening, met een raster</small></button>
@@ -2167,7 +2167,7 @@ function renderCal() {
   }
   if (st.calib && st.calib.dxf) {
     const C = st.calib, eh = { 1: "meter", 0.001: "mm", 0.01: "cm" }[C.eenheid] || "", rd = C.rd && dxfDoc;
-    c.innerHTML = `<span class="big">Op schaal via de DXF</span><span>${C.rd ? "Ligt in RD (Rijksdriehoek)" : `Tekening in ${eh}${C.geraden ? " (geraden)" : ""}`} · 1 pixel = ${nl(st.mmPerPx / 10, 1)} cm</span>
+    c.innerHTML = `<span class="big">Op schaal via de ${/\.dwg$/i.test(fileMeta && fileMeta.name) ? "DWG" : "DXF"}</span><span>${C.rd ? "Ligt in RD (Rijksdriehoek)" : `Tekening in ${eh}${C.geraden ? " (geraden)" : ""}`} · 1 pixel = ${nl(st.mmPerPx / 10, 1)} cm</span>
       <span class="hint">Maten komen recht uit de tekening, ijken is niet nodig.${C.geraden ? " Er stond niet in welke maat de tekening heeft: meet één maat na die je kent. Klopt hij niet, ijk dan zelf met <b>IJken</b>." : ""}${C.rd ? " Je locatie (GPS) en hoogtes (AHN) werken hier ook." : ""}</span>
       <div class="btns">${rd ? `<button type="button" class="ghost" data-cal="dxflucht" aria-pressed="${!!dxfDoc.foto}">${dxfDoc.foto ? "Luchtfoto weghalen" : "Luchtfoto eronder"}</button>` : ""}<button type="button" class="ghost" data-cal="dxfsnap" aria-pressed="${dxfSnapOn}">Vastklikken op hoeken: ${dxfSnapOn ? "aan" : "uit"}</button></div>`;
     return;
@@ -4302,23 +4302,33 @@ async function importMeetmaat(f) {
     if (prev) { had = (JSON.parse(prev).items || []).length > 0; localStorage.setItem("meetmaat:" + key + "|vorige", prev); }
     localStorage.setItem("meetmaat:" + key, JSON.stringify(S));
   } catch (e) {}
-  await openFile(file);
+  if (await openFile(file) === false) return;
   if (pdfDoc && page > 1 && page <= pdfDoc.numPages) { pageNo = page; $("page").value = String(page); await renderPdfPage(); }
   showBanner(`<b>${esc((S.title && S.title.trim()) || file.name)}</b> overgenomen met ${S.items.length} meting${S.items.length === 1 ? "" : "en"}${(S.pp || []).length ? ` en ${S.pp.length} peilpunt${S.pp.length === 1 ? "" : "en"}` : ""}.${had ? " Wat hier al op deze tekening stond is vervangen." : ""}`, false, 8000);
 }
+let openBeurt = 0;
 async function openFile(f, fromStore) {
   // Op inhoud herkennen, niet op naam of type: WhatsApp en andere apps veranderen die soms
   let head = "";
   try { head = await f.slice(0, 32).text(); } catch (e) {}
   if (/^\s*\{/.test(head)) return importMeetmaat(f);
-  if (/^AC10\d\d/.test(head) || /\.dwg$/i.test(f.name)) {
-    showBanner(`<b>${esc(f.name)}</b> is een DWG (AutoCAD). Die kan Meetmaat niet openen. Vraag de tekenaar om een <b>DXF</b> of PDF, of sla hem zelf op als DXF.`, true, 9000);
-    return;
+  // DWG: eerst omzetten; lukt dat niet, dan blijft de tekening van nu gewoon staan
+  const beurt = ++openBeurt;
+  let dwg = null;
+  if (/^AC10\d\d/.test(head)) {
+    $("loading").hidden = false;
+    try { dwg = await dwgNaarDxf(f); }
+    catch (err) { if (beurt === openBeurt) showBanner(`<b>${esc(f.name)}</b> openen lukte niet: ${esc(err.message)}`, true, 12000); return false; }
+    finally { if (beurt === openBeurt) $("loading").hidden = true; }
+    if (beurt !== openBeurt) return false;                                  // intussen is iets anders geopend
+  } else if (/\.dwg$/i.test(f.name)) {
+    showBanner(`<b>${esc(f.name)}</b> is geen goede DWG, of hij is heel oud. Vraag de tekenaar om een <b>DXF</b> of PDF.`, true, 9000);
+    return false;
   }
-  const looksDxf = /\.dxf$/i.test(f.name) || /^\s*(0\s*\r?\n\s*SECTION|999\s*\r?\n)/.test(head) || /^AutoCAD Binary DXF/.test(head);
+  const looksDxf = !!dwg || /\.dxf$/i.test(f.name) || /^\s*(0\s*\r?\n\s*SECTION|999\s*\r?\n)/.test(head) || /^AutoCAD Binary DXF/.test(head);
   const looksPdf = head.startsWith("%PDF");
   if (!looksPdf && !looksDxf && !/^image\//.test(f.type) && !/\.(png|jpe?g|webp|gif|bmp|heic)$/i.test(f.name) && !/\.pdf$/i.test(f.name) && f.type !== "application/pdf") {
-    showBanner(`<b>${esc(f.name)}</b> kan Meetmaat niet openen. Kies een PDF, een DXF, een foto of screenshot, of een bestand dat met <b>Delen met metingen</b> is gemaakt.`, true, 8000);
+    showBanner(`<b>${esc(f.name)}</b> kan Meetmaat niet openen. Kies een PDF, een DXF of DWG, een foto of screenshot, of een bestand dat met <b>Delen met metingen</b> is gemaakt.`, true, 8000);
     return;
   }
   if (looksPdf && f.type !== "application/pdf" && !/\.pdf$/i.test(f.name)) f = new File([f], f.name + ".pdf", { type: "application/pdf" });
@@ -4329,7 +4339,7 @@ async function openFile(f, fromStore) {
   $("loading").hidden = false;
   if (!looksDxf) { dxfDoc = null; dxfSnapG = null; }
   try {
-    if (looksDxf) await dxfOpen(f);
+    if (looksDxf) await dxfOpen(f, dwg);
     else if (isPdf) {
       if (!window.pdfjsLib) throw new Error("De PDF-lezer is niet geladen. Herlaad de pagina, of open een screenshot of foto van de tekening.");
       const buf = await f.arrayBuffer();
@@ -4419,7 +4429,7 @@ function dxfInkt(c) {
   return `rgb(${r.map(v => Math.round(v * f)).join(",")})`;
 }
 function dxfTekst(t) {
-  return String(t || "").replace(/\\P/g, "\n").replace(/\\~/g, " ").replace(/\\S([^^;]*)\^([^;]*);/g, "$1/$2")
+  return String(t || "").replace(/\\U\+([0-9A-Fa-f]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16))).replace(/\\P/g, "\n").replace(/\\~/g, " ").replace(/\\S([^^;]*)\^([^;]*);/g, "$1/$2")
     .replace(/\\[ACcFfHhQqTtWwp][^;\\]*;/g, "").replace(/\\[LlOoKkNn]/g, "").replace(/[{}]/g, "").replace(/\\\\/g, "\\")
     .replace(/%%[cC]/g, "Ø").replace(/%%[dD]/g, "°").replace(/%%[pP]/g, "±").replace(/%%[uUoO]/g, "");
 }
@@ -4596,7 +4606,7 @@ const dxfIsRd = (g, u) => { const cx = (g.x0 + g.x1) / 2 * u, cy = (g.y0 + g.y1)
 // Tekening klaarzetten: eenheid, RD of niet, schaal (m per pixel) en canvasgrootte
 function dxfLeg(txt, name) {
   const D = dxfParse(txt), B = dxfBouw(D), g = dxfGrens(B);
-  if (!g || !B.lijnen.length && !B.punten.length && !B.teksten.length) throw new Error("In deze DXF staan geen lijnen, punten of teksten die Meetmaat kan tekenen.");
+  if (!g || !B.lijnen.length && !B.punten.length && !B.teksten.length) throw new Error("In deze tekening staan geen lijnen, punten of teksten die Meetmaat kan tekenen.");
   const ins = parseInt(D.hdr.$INSUNITS, 10);
   let u, geraden = false, rd = true;
   if (dxfIsRd(g, 1)) u = 1;                      // RD in meters (ook als de eenheid in het bestand anders zegt)
@@ -4681,8 +4691,31 @@ function dxfSnapPt(p, maxD) {
   }
   return best;
 }
-async function dxfOpen(f) {
-  let buf = await f.arrayBuffer(), txt = new TextDecoder("utf-8").decode(buf);
+/* DWG (AutoCAD): LibreDWG in vendor/libredwg zet hem op het toestel zelf om naar DXF, op de achtergrond.
+   Het onderdeel wordt pas opgehaald bij de eerste DWG; sw.js bewaart het los van de app-versie. */
+function dwgNaarDxf(f) {
+  return new Promise((res, rej) => {
+    let w = null, tm = 0;
+    const klaar = (fn, v) => { clearTimeout(tm); if (w) { w.terminate(); w = null; } fn(v); };
+    const fout = t => klaar(rej, new Error(t));
+    const LADEN = "het onderdeel voor DWG kon niet worden opgehaald. De eerste keer is daar internet voor nodig. Probeer het zo nog eens.";
+    const LEZEN = "deze DWG kan Meetmaat niet lezen. Vraag de tekenaar om een DXF of PDF.";
+    showBanner(`<b>${esc(f.name)}</b> is een DWG. Even omzetten… (de eerste keer haalt Meetmaat daar een onderdeel van 8 MB voor op)`);
+    try { w = new Worker("vendor/libredwg/omzetten.js", { type: "module" }); } catch (e) { return fout(LADEN); }
+    let geladen = false;
+    tm = setTimeout(() => fout(LADEN), 180000);
+    w.onerror = e => { if (e.preventDefault) e.preventDefault(); fout(geladen ? LEZEN : LADEN); };
+    w.onmessage = e => {
+      const m = e.data || {};
+      if (m.klaar) { geladen = true; clearTimeout(tm); tm = setTimeout(() => fout("het omzetten duurt te lang; de tekening is te groot voor dit toestel. Vraag om een DXF of PDF van alleen dit werk."), 120000); }
+      else if (m.dxf) klaar(res, m.dxf);
+      else fout(m.fout === "laden" ? LADEN : LEZEN);
+    };
+    f.arrayBuffer().then(b => { if (w) w.postMessage(b, [b]); }, () => fout("het bestand is niet te lezen. Zet het eerst op je toestel zelf."));
+  });
+}
+async function dxfOpen(f, dxfBuf) {
+  let buf = dxfBuf || await f.arrayBuffer(), txt = new TextDecoder("utf-8").decode(buf);
   if (/AutoCAD Binary DXF/.test(txt.slice(0, 40))) throw new Error("dit is een binaire DXF. Sla hem op als gewone (ASCII) DXF en probeer opnieuw.");
   if ((txt.match(/\uFFFD/g) || []).length > 3) txt = new TextDecoder("windows-1252").decode(buf);
   buf = null;
@@ -4763,7 +4796,7 @@ async function renderEerder() {
   msg.textContent = L.length ? "Je tekeningen met metingen op deze telefoon, laatst bewerkt bovenaan." : "Nog geen tekeningen met metingen.";
   $("eerderList").innerHTML = eerderRijen.map((e, i) => {
     const titel = (e.S.title && e.S.title.trim()) || e.name.replace(/\.(pdf|jpe?g|png|webp|dxf)$/i, "");
-    const wat = [`${e.n} meting${e.n === 1 ? "" : "en"}`, e.pp ? `${e.pp} peilpunt${e.pp === 1 ? "" : "en"}` : "", e.lucht ? "luchtfoto" : e.S.calib && e.S.calib.dxf ? "DXF" : e.page ? `blad ${e.page}` : "", e.S._t ? ago(e.S._t) : ""].filter(Boolean).join(" · ");
+    const wat = [`${e.n} meting${e.n === 1 ? "" : "en"}`, e.pp ? `${e.pp} peilpunt${e.pp === 1 ? "" : "en"}` : "", e.lucht ? "luchtfoto" : e.S.calib && e.S.calib.dxf ? (/\.dwg$/i.test(e.name) ? "DWG" : "DXF") : e.page ? `blad ${e.page}` : "", e.S._t ? ago(e.S._t) : ""].filter(Boolean).join(" · ");
     const nu = e.key === img.key;
     const knop = nu ? `<span class="nu">staat nu open</span>`
       : e.bestand ? `<button type="button" data-e="open">Openen</button>`
