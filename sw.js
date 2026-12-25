@@ -3,7 +3,7 @@
 //
 // Let op: alle apps op johndeere6110.github.io (Zaaihulp, Perceelkaart, Meetmaat) delen één
 // cache-opslag. Ruim daarom alleen caches op die met "meetmaat-" beginnen.
-const VERSION = "meetmaat-v114";
+const VERSION = "meetmaat-v115";
 const PREFIX = "meetmaat-";
 // DWG-onderdeel (8 MB, vendor/libredwg): eigen cache, blijft bij een nieuwe versie van de app staan.
 // Alleen ophogen als de bestanden in vendor/libredwg veranderen.

@@ -693,6 +693,8 @@ details.meer[open] summary { padding-bottom: 4px; }
         <div id="dxfHgt" class="sand" hidden>
           <h3>Gemeten hoogtes</h3>
           <label for="dxfNul"><span>Mijn 0-peil ligt op (m<span id="dxfNapT"> NAP</span>)</span><input id="dxfNul" type="text" inputmode="decimal" autocomplete="off" placeholder="bijv. -2,28"></label>
+          <div id="dxfNulFout" class="sand" hidden><p class="hint" style="margin:0;color:var(--warn)" id="dxfNulFoutT"></p></div>
+          <div class="btns" id="dxfNulOm" hidden><button type="button" class="ghost" id="dxfNulKeer"></button></div>
           <p class="hint" style="margin:0" id="dxfNulMsg"></p>
           <div class="seg" id="dxfRel" role="group" aria-label="Hoogtes op de tekening"><button type="button" data-rel="0">Zoals gemeten</button><button type="button" data-rel="1">In cm t.o.v. 0</button></div>
         </div>
@@ -4728,8 +4730,8 @@ function dxfLeg(txt, name) {
   const groepen = dxfGroepen(B, u), eigen = e => e.gr !== "ond" && e.gr !== "blad";
   // Het werk zelf (zonder ondergrond): daar begint het beeld
   const w = groepen.some(q => q.k === "ond") ? dxfGrens({ lijnen: B.lijnen.filter(eigen), teksten: B.teksten.filter(eigen), punten: B.punten.filter(eigen) }) : null;
-  const hoogtes = B.vast.some(q => q[2] !== undefined && q[4] !== "ond");
-  return { B, u, geraden, rd, mpp, W, H, x0, yTop, cx: x0 + W * mpp / 2, cy: yTop - H * mpp / 2, name, foto: null, groepen, werk: w, hoogtes };
+  const hz = B.vast.filter(q => q[2] !== undefined && q[4] !== "ond").map(q => q[2] * u * 1000).sort((a, b) => a - b), hoogtes = hz.length > 0;
+  return { B, u, geraden, rd, mpp, W, H, x0, yTop, cx: x0 + W * mpp / 2, cy: yTop - H * mpp / 2, name, foto: null, groepen, werk: w, hoogtes, midZ: hoogtes ? hz[hz.length >> 1] : null };
 }
 const dxfPx = (d, x, y) => [(x * d.u - d.x0) / d.mpp, (d.yTop - y * d.u) / d.mpp];
 // De DXF die nu in beeld is (of null): die wordt bij inzoomen scherp opnieuw getekend
@@ -4935,6 +4937,11 @@ function renderDxf() {
   if (document.activeElement !== $("dxfNul")) $("dxfNul").value = S.nul == null ? "" : (S.nul < 0 ? "-" : "") + nl(Math.abs(S.nul) / 1000, 3).replace(/0$/, "");
   $("dxfNulMsg").textContent = S.nul == null ? "Tik met Schuiven op het punt dat jouw 0 is (deur, drempel) en kies Dit is mijn 0. Of vul de hoogte hier in." : "Peilpunten uit de tekening rekenen vanaf deze 0.";
   $("dxfNulMsg").textContent += " Zie je een hoogte niet? Zoom verder in: wat over elkaar valt blijft weg.";
+  // Min of plus vergeten: zeg wat er nu staat en bied de andere aan
+  const mis = S.nul != null && d.midZ != null && Math.abs(S.nul - d.midZ) > 3000 && Math.abs(-S.nul - d.midZ) < Math.abs(S.nul - d.midZ);
+  $("dxfNulFout").hidden = !mis; $("dxfNulOm").hidden = !S.nul;
+  if (mis) $("dxfNulFoutT").innerHTML = `<b>Klopt dit?</b> ${dxfH(S.nul)} ligt ver ${S.nul > d.midZ ? "boven" : "onder"} de hoogtes in de tekening (rond ${dxfH(d.midZ)}).`;
+  if (S.nul) { $("dxfNulKeer").textContent = `Maak er ${dxfH(-S.nul)} van`; $("dxfNulKeer").classList.toggle("ghost", !mis); }
   document.querySelectorAll("#dxfRel [data-rel]").forEach(b => { b.setAttribute("aria-pressed", (b.dataset.rel === "1") === S.rel); b.disabled = b.dataset.rel === "1" && S.nul == null; });
 }
 $("dxfGr").addEventListener("change", e => {
@@ -4951,8 +4958,12 @@ $("dxfNul").addEventListener("change", e => {
   const t = e.target.value.trim().replace("−", "-").replace(",", ".");
   if (t === "") { dxfZetNul(null); return; }
   if (isNaN(+t) || Math.abs(+t) > 400) { $("dxfNulMsg").textContent = "Vul de hoogte in meters in, bijv. -2,28."; return; }
-  dxfZetNul(Math.round(+t * 1000));
+  // Zonder teken getypt (op een iPhone zit er geen min op het cijferbord): neem het teken dat bij de tekening past
+  let z = Math.round(+t * 1000); const m = dxfDoc && dxfDoc.midZ;
+  if (m != null && !/^[+-]/.test(t) && Math.abs(-z - m) < Math.abs(z - m)) z = -z;
+  dxfZetNul(z); toast(`0-peil gezet op ${dxfH(z)}`);
 });
+$("dxfNulKeer").addEventListener("click", () => { if (st.dxfNul) { dxfZetNul(-st.dxfNul); toast(`0-peil gezet op ${dxfH(st.dxfNul)}`); } });
 $("dxfFoto").addEventListener("click", async () => { $("dxfFoto").disabled = true; try { await dxfLucht(!(dxfDoc && dxfDoc.foto)); } finally { $("dxfFoto").disabled = false; renderDxf(); } });
 $("dxfWerk").addEventListener("click", () => { dxfNaarWerk(); if (window.matchMedia("(max-width: 900px)").matches) view.scrollIntoView({ block: "center" }); });
 // Beeld op het werk zelf, zonder de grote ondergrond eromheen
