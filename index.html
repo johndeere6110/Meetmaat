@@ -122,7 +122,7 @@ button .ic { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke
 #stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 #cv { display: block; background: var(--paper); box-shadow: 0 1px 8px rgba(0,0,0,.25); }
 #ov { position: absolute; left: 0; top: 0; overflow: visible; }
-#sharp { position: absolute; left: 0; top: 0; pointer-events: none; }
+#sharp { position: absolute; left: 0; top: 0; pointer-events: none; transform-origin: 0 0; max-width: none; }
 #ahnImg { position: absolute; left: 0; top: 0; pointer-events: none; opacity: .55; }
 .ahnleg { display: flex; align-items: center; gap: 8px; font: 500 13px var(--mono); }
 .ahnleg i { flex: 1; height: 12px; border-radius: 3px; background: linear-gradient(to right, hsl(240,85%,50%), hsl(180,85%,45%), hsl(120,85%,40%), hsl(60,85%,50%), hsl(0,85%,50%)); }
@@ -395,6 +395,7 @@ details.meer[open] summary { padding-bottom: 4px; }
   .dxfgr label span { min-width: 0; overflow-wrap: anywhere; }
   .dxfgr label:has(input:not(:checked)) { opacity: .55; }
   .calibbox.dxfbox { left: 10px; right: 62px; top: auto; bottom: 10px; transform: none; width: auto; max-width: 400px; padding: 10px 12px; gap: 8px; }
+  #view:has(#ptbar:not([hidden])) .dxfbox { bottom: 72px; }
   .dxfbox .rij { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; align-items: baseline; width: 100%; text-align: left; font-size: 14px; }
   .dxfbox .rij b { font: 600 16px var(--mono); }
   .dxfbox .btns button { padding: 7px 10px; font-size: 13px; }
@@ -1760,7 +1761,7 @@ function drawLoupe() {
   g.imageSmoothingEnabled = true;
   try { g.drawImage(cv, sx, sy, 2 * half, 2 * half, 0, 0, S, S); } catch (e) {}
   if (!sharp.hidden && sharp.width > 1) {
-    const x0 = parseFloat(sharp.style.left) || 0, y0 = parseFloat(sharp.style.top) || 0, z = sharp.width / (parseFloat(sharp.style.width) || 1);
+    const { x: x0, y: y0, z } = sharpAt;
     const ax = Math.max(sx, x0), ay = Math.max(sy, y0), bx = Math.min(sx + 2 * half, x0 + sharp.width / z), by = Math.min(sy + 2 * half, y0 + sharp.height / z);
     if (bx > ax && by > ay) try { g.drawImage(sharp, (ax - x0) * z, (ay - y0) * z, (bx - ax) * z, (by - ay) * z, (ax - sx) * k, (ay - sy) * k, (bx - ax) * k, (by - ay) * k); } catch (e) {}
   }
@@ -1883,6 +1884,7 @@ function applyT(redraw) {
 /* Scherp bij inzoomen: een PDF of DXF is vector, dus het zichtbare stuk wordt opnieuw getekend op de
    resolutie van het scherm (zoals een PDF-viewer doet). De basistekening blijft eronder liggen. */
 const sharp = $("sharp");
+let sharpAt = { x: 0, y: 0, z: 1 };                      // waar de scherpe laag ligt (de loep gebruikt dat ook)
 let sharpTimer = null, sharpTask = null, sharpGen = 0;
 function scheduleSharp() { clearTimeout(sharpTimer); sharpTimer = setTimeout(renderSharp, 200); }
 function hideSharp() {
@@ -1917,7 +1919,9 @@ async function renderSharp() {
   sharpTask = null;
   }
   sharp.width = W; sharp.height = H; sharp.getContext("2d").drawImage(c, 0, 0);
-  Object.assign(sharp.style, { left: x0 + "px", top: y0 + "px", width: W / z + "px", height: H / z + "px" });
+  sharpAt = { x: x0, y: y0, z };
+  // Met transform: left/top rondt de browser af op hele pixels van de tekening, ingezoomd ligt de laag dan zichtbaar scheef
+  Object.assign(sharp.style, { width: W + "px", height: H + "px", transform: `translate(${x0}px, ${y0}px) scale(${1 / z})` });
   sharp.hidden = false;
 }
 function fitScale() {
@@ -2026,7 +2030,8 @@ function drawOverlay() {
       s += (it.soort && soortSym(it.soort, p, k)) || `<circle class="pt" cx="${p.x}" cy="${p.y}" r="${5 * k}"/><circle class="ptc" cx="${p.x}" cy="${p.y}" r="${1.3 * k}"/>`;
       s += `<circle class="hit" data-sel="${it.id}" cx="${p.x}" cy="${p.y}" r="${14 * k}" style="cursor:pointer"/>`;
       labs.push({ x: p.x + 10 * k, y: p.y - 10 * k, n, t: d.short, anc: "start" });
-      if (it.h != null) s += label(p.x + 10 * k * zm, p.y + 16 * k * zm, fmtPeil(it.h), "afv", "start");
+      const hz = it.h == null && dxfNu() && st.dxfNul != null ? dxfZ(p) : null;                 // hoogte uit de DXF/DWG, t.o.v. jouw 0
+      if (it.h != null || hz != null) s += label(p.x + 10 * k * zm, p.y + 16 * k * zm, fmtPeil(it.h != null ? it.h : hz - st.dxfNul), "afv", "start");
     } else {
       const closed = it.type === "area";
       const dd = P(it.pts) + (closed ? " Z" : "");
@@ -2544,7 +2549,7 @@ function addItem(type, pts) {
   if (type === "set" && planSoort) { it.soort = planSoort; it.name = soortNaam(planSoort); if (planSoort === "nul") it.h = 0; }
   if (type !== "set") planLijn = null;
   st.items.push(it);
-  sel = it.id; draft = []; hover = null; vzUpdate();
+  sel = it.id; draft = []; hover = null; dxfSel = null; vzUpdate();
   save(); renderAll();
   if (type === "set" && planSoort && it.h == null) phOpen(it);
   if (it.pl && Array.isArray(it.pl.v)) phOpen(it, 0);
@@ -2556,7 +2561,7 @@ function finish() {
 function onTap(p0, g, shift) {
   if (!img.w) return;
   if (hpKies) { hpKiesTik(p0); return; }
-  if (tool === "pan") { sel = g.sel ? +g.sel : null; dxfSel = null; const raak = !g.sel && dxfTik(p0); if (ahnReady()) ahnProbe = g.sel || raak ? null : p0; renderAll(); return; }
+  if (tool === "pan") { sel = g.sel ? +g.sel : null; dxfSel = null; const it = st.items.find(o => o.id === sel), raak = g.sel ? !!(it && it.type === "set") && dxfTik(it.pts[0]) : dxfTik(p0); if (ahnReady()) ahnProbe = g.sel || raak ? null : p0; renderAll(); return; }
   if (tool === "peil") {
     const cc = piles.length ? cellCenters() : { s: 0, list: [] };
     const rad = Math.max(16 / T.s, cc.s * 0.45);
@@ -2717,7 +2722,7 @@ function endPtr(e) {
     else onTap(toImg(e.clientX, e.clientY), G, e.shiftKey);
   }
   if (G.kind === "handle") {
-    if (!G.moved && /^i:/.test(G.h) && e.type === "pointerup") { const [, id, j] = G.h.split(":"); selPt = { id: +id, j: +j }; }
+    if (!G.moved && /^i:/.test(G.h) && e.type === "pointerup") { const [, id, j] = G.h.split(":"); selPt = { id: +id, j: +j }; const it = st.items.find(o => o.id === +id); dxfSel = null; if (it && it.type === "set") dxfTik(it.pts[0]); }
     else if (G.moved) selPt = null;
     save(); renderAll();
   }
@@ -3779,7 +3784,7 @@ function hpZoek(p) {
     }
   });
   if (!best && dxfNu() && st.dxfNul != null) {
-    const q = dxfBij(p, tol).find(o => o.z != null && o.gr !== "ond");
+    const m = dxfBij(p, tol).find(o => o.z != null && o.gr !== "ond"), k = dxfKolk(p, tol), q = k && (!m || k.d <= d2(m, p)) ? k.q : m;
     if (q) return { naam: dxfLaagNaam(dxfDoc.B.lagen[q.lg]), h: Math.round(q.z) - st.dxfNul, nap: Math.round(q.z), p: { x: q.x, y: q.y } };
   }
   return best ? best.v : null;
@@ -4523,7 +4528,7 @@ function dxfNum(e, c, d = 0) { const q = e.g.find(x => x[0] === c); const n = q 
 function dxfStr(e, c, d = "") { const q = e.g.find(x => x[0] === c); return q ? q[1] : d; }
 // Tekenstukken maken: lijnen {p:[[x,y]..], dicht, kl}, teksten {x,y,h,r,t,ha,va,kl}, punten [x,y]
 function dxfBouw(D) {
-  const lijnen = [], teksten = [], punten = [], vast = [], lagen = [], laagNr = new Map(), stukken = [];
+  const lijnen = [], teksten = [], punten = [], vast = [], lagen = [], laagNr = new Map(), stukken = [], symb = [];
   const nr = l => { if (!laagNr.has(l)) { laagNr.set(l, lagen.length); lagen.push(l); } return laagNr.get(l); };
   const OCS = new Set(["CIRCLE", "ARC", "LWPOLYLINE", "POLYLINE", "TEXT", "ATTRIB", "INSERT", "SOLID", "TRACE"]);
   const mul = (m, n) => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
@@ -4622,11 +4627,11 @@ function dxfBouw(D) {
       } else if ((t === "INSERT" || t === "DIMENSION") && diep < 8) {
         const b = D.blocks[dxfStr(e, 2).trim().toUpperCase()];
         if (b) {
-          let N = M, z2 = zo;
+          let N = M, z2 = zo, sm = null;
           const van = [lijnen.length, teksten.length, punten.length, vast.length];
           if (t === "INSERT") {
             const iz = dxfNum(e, 30);
-            if (iz) vastP([dxfNum(e, 10), dxfNum(e, 20), iz]);              // een symbool ligt op de hoogte van zijn invoegpunt
+            if (iz) { vastP([dxfNum(e, 10), dxfNum(e, 20), iz]); sm = { v: vast[vast.length - 1], kl }; }   // een symbool ligt op de hoogte van zijn invoegpunt
             z2 = zo + iz - (b.bz || 0);
             const sx = dxfNum(e, 41, 1), sy = dxfNum(e, 42, 1), a = dxfNum(e, 50) * Math.PI / 180, c = Math.cos(a), s2 = Math.sin(a);
             N = mul(M, [ocs, 0, 0, 1, 0, 0]);
@@ -4634,6 +4639,12 @@ function dxfBouw(D) {
             N = mul(N, [1, 0, 0, 1, -b.bx, -b.by]);
           }
           loop(b.ents, N, laag, kl, diep + 1, z2);
+          if (sm && lijnen.length > van[0]) {                              // rand, pijltje en deksel horen bij dat symbool
+            const g = sm.g = [Infinity, Infinity, -Infinity, -Infinity];
+            for (let i = van[0]; i < lijnen.length; i++) { const l = lijnen[i]; if (!l.sy) l.sy = sm; l.p.forEach(q => { g[0] = Math.min(g[0], q[0]); g[1] = Math.min(g[1], q[1]); g[2] = Math.max(g[2], q[0]); g[3] = Math.max(g[3], q[1]); }); }
+            for (let i = van[3]; i < vast.length; i++) if (!vast[i][5]) vast[i][5] = sm;
+            symb.push(sm);
+          }
           if (!diep) stukken.push([van, [lijnen.length, teksten.length, punten.length, vast.length]]);
         }
         if (t === "INSERT") {   // attributen (teksten) bij het blok
@@ -4646,7 +4657,7 @@ function dxfBouw(D) {
     }
   };
   loop(D.ents, [1, 0, 0, 1, 0, 0], "", "", 0, 0);
-  return { lijnen, teksten, punten, vast, lagen, stukken };
+  return { lijnen, teksten, punten, vast, lagen, stukken, symb };
 }
 /* Onderdelen: lagen krijgen een gewone naam en komen in groepen die je aan en uit kunt zetten */
 const DXF_GROEP = [
@@ -4666,11 +4677,12 @@ const DXF_GROEP = [
 function dxfLaagNaam(l) {
   let t = l.replace(/^.*(\$\d+\$|\|)/, "");
   const m = /^[A-Z]{1,2}-[A-Z]{2}-[A-Z]{2}-(.+?)(-[A-Z]{1,3}\d{0,3})?(-\d+)?$/i.exec(t); if (m) t = m[1];
-  t = t.replace(/^(KANTOPSLUITING|OPENVERHARDING|HALFVERHARDING|GESLOTENVERHARDING|BEBOUWING|WATERGANG|KUNSTWERK|TERREINAFSCHEIDING|TOPOGRAFIE)_(?=.)/i, "").replace(/^KUNSTMATIG_(?=.)/i, "")
+  t = t.replace(/^(KANTOPSLUITING|OPENVERHARDING|HALFVERHARDING|GESLOTENVERHARDING|BEBOUWING|WATERGANG|KUNSTWERK|TERREINAFSCHEIDING|TOPOGRAFIE)_(?=.)/i, "").replace(/^KUNSTMATIG_(?=.)/i, "").replace(/^([HDR]WA_)?KOLK_(?=.)/i, "$1")
     .replace(/(\d)X(?=\d)/gi, "$1×").replace(/VOORKANTBAND/i, "voorkant band").replace(/_/g, " ").trim();
   if (t === t.toUpperCase()) t = t.toLowerCase().replace(/\b(hwa|dwa|rwa|nap)\b/g, q => q.toUpperCase());
   return t ? t[0].toUpperCase() + t.slice(1) : l || "Zonder naam";
 }
+const dxfGetal = t => parseFloat(t.replace("−", "-").replace(",", "."));
 const DXF_HGT = /^[+\-−]?\d{1,3}[.,]\d{1,3}$/;
 function dxfGroepen(B, u) {
   // Ondergrond: één groot ingevoegd blok (kadaster, BGT), of lagen die zo heten
@@ -4693,6 +4705,17 @@ function dxfGroepen(B, u) {
   const tel = new Map();
   [B.lijnen, B.teksten, B.punten].forEach(A => A.forEach(e => { let q = tel.get(e.gr); if (!q) tel.set(e.gr, q = { k: e.gr, n: 0, kl: e.kl }); q.n++; }));
   B.teksten.forEach(q => { q.hgt = q.gr === "hoogte" && DXF_HGT.test(q.t); });
+  // Kolken en putten met een gemeten hoogte waar de tekenaar geen getal bij zette: dat getal zetten wij erbij
+  const maat = q => Math.hypot(q.g[2] - q.g[0], q.g[3] - q.g[1]) * u;
+  B.symb = B.symb.filter(q => maat(q) < 10);
+  B.kolk = B.symb.filter(q => q.v[4] === "riool" && maat(q) < 3 && /KOLK|PUT(?!N)|GOOT/i.test(B.lagen[q.v[3]]));
+  const hgt = B.teksten.filter(q => q.hgt), hs = hgt.map(q => q.h).sort((a, b) => a - b), hh = hs.length ? hs[hs.length >> 1] : 0.25 / u;
+  const plek = new Set(); B.kolkT = [];
+  B.kolk.forEach(q => {
+    const v = q.v, z = v[2] * u, k = `${Math.round(v[0] * u * 10)},${Math.round(v[1] * u * 10)}`; if (plek.has(k)) return; plek.add(k);
+    if (hgt.length && B.vast.some(t => t[4] === "hoogte" && t[2] !== undefined && Math.hypot(t[0] - v[0], t[1] - v[1]) * u < 0.05 && Math.abs(t[2] - v[2]) * u < 0.006)) return;   // staat er al
+    B.kolkT.push({ x: q.g[2], y: v[1], h: hh, r: 0, t: z.toFixed(2), ha: 0, va: 2, kl: q.kl, lg: v[3], gr: v[4], hgt: true, v });
+  });
   const naam = k => k === "ond" ? "Ondergrond" : (DXF_GROEP.find(q => q[0] === k) || [])[1] || dxfLaagNaam(k.slice(2));
   const orde = k => { const i = DXF_GROEP.findIndex(q => q[0] === k); return k === "blad" ? 99 : i < 0 ? 50 : i; };
   return [...tel.values()].map(q => Object.assign(q, { naam: naam(q.k) })).sort((a, b) => orde(a.k) - orde(b.k) || b.n - a.n);
@@ -4773,7 +4796,16 @@ function dxfSchets(g, d, W, H, x0, y0, z, dik, scherp) {
   // Teksten: op het scherm (scherp) altijd leesbaar groot; wat dan over elkaar valt blijft weg tot je verder inzoomt.
   // Hoogtes gaan voor.
   const vol = [], bezet = r => vol.some(q => q[0] < r[2] && q[2] > r[0] && q[1] < r[3] && q[3] > r[1]);
-  const T1 = scherp ? [...d.B.teksten.filter(q => q.hgt), ...d.B.teksten.filter(q => !q.hgt && !grijs(q)), ...d.B.teksten.filter(q => !q.hgt && grijs(q))] : d.B.teksten;
+  if (scherp) {
+    d.labs = [];                                                            // waar de hoogtes op het scherm staan, om aan te tikken
+    // kolken zijn in het echt klein: uitgezoomd een blokje, anders zie je ze niet
+    const b = 4 * dik; if (!S.uit.has("riool")) d.B.kolk.forEach(q => {
+      if (Math.max(q.g[2] - q.g[0], q.g[3] - q.g[1]) * d.u / mpp > 2 * b) return;
+      const [x, y] = P(q.v[0], q.v[1]); if (x < -b || y < -b || x > W + b || y > H + b) return;
+      g.fillStyle = "#fff"; g.fillRect(x - b - dik, y - b - dik, 2 * b + 2 * dik, 2 * b + 2 * dik); g.fillStyle = dxfInkt(q.kl); g.fillRect(x - b, y - b, 2 * b, 2 * b);
+    });
+  }
+  const T1 = scherp ? [...(S.uit.has("hoogte") ? [] : d.B.kolkT), ...d.B.teksten.filter(q => q.hgt), ...d.B.teksten.filter(q => !q.hgt && !grijs(q)), ...d.B.teksten.filter(q => !q.hgt && grijs(q))] : d.B.teksten;
   T1.forEach(q => {
     if (S.uit.has(q.gr)) return;
     const echt = q.h * d.u / mpp, vaag = grijs(q);
@@ -4785,10 +4817,11 @@ function dxfSchets(g, d, W, H, x0, y0, z, dik, scherp) {
     const regels = tekst.split("\n"), lh = hp * 1.35, tot = (regels.length - 1) * lh;
     if (scherp) {
       const w = Math.max(...regels.map(r => g.measureText(r).width)), c = Math.abs(Math.cos(q.r)), sn = Math.abs(Math.sin(q.r)), hh = tot + hp;
-      if (op && q.hgt && !q.ha) x += 4 * dik;
+      if (op && q.hgt && !q.ha) x += (q.v ? 7 : 4) * dik;
       const mx = x + (q.ha === 1 ? 0 : (q.ha === 2 ? -1 : 1) * w / 2 * Math.cos(q.r)), my = y - (q.ha === 1 ? 0 : (q.ha === 2 ? -1 : 1) * w / 2 * Math.sin(q.r));
       const bw = (w * c + hh * sn) / 2 + dik, bh = (w * sn + hh * c) / 2 + dik, r = [mx - bw, my - bh, mx + bw, my + bh];
       if (bezet(r)) { if (op || q.hgt) return; } else if (vol.length < 3000) vol.push(r);
+      if (q.hgt) d.labs.push({ q, r: [r[0] / z + x0, r[1] / z + y0, r[2] / z + x0, r[3] / z + y0] });
     }
     g.save(); g.translate(x, y); g.rotate(-q.r); g.textAlign = ["left", "center", "right"][q.ha] || "left";
     const ty = q.va === 3 ? hp : q.va === 2 ? hp / 2 - tot / 2 : -tot;
@@ -4808,7 +4841,7 @@ function dxfStand() {
   return { uit, ond, nul: st.dxfNul != null ? st.dxfNul : null, rel: !!(st.dxfRel && st.dxfNul != null) };
 }
 function dxfHgtTxt(t, S) {
-  const v = parseFloat(t.replace("−", "-").replace(",", ".")); if (isNaN(v)) return t;
+  const v = dxfGetal(t); if (isNaN(v)) return t;
   return S.rel ? fmtPeil(v * 1000 - S.nul).replace(" cm", "") : t.replace("-", "−").replace(".", ",");
 }
 // Basistekening op het canvas (met of zonder luchtfoto eronder)
@@ -4822,7 +4855,7 @@ function dxfTeken(d) {
 let dxfSnapG = null;
 function dxfSnapBouw(d) {
   const G = new Map(), uit = dxfStand().uit, add = o => { const k = `${Math.floor(o.x / PG)},${Math.floor(o.y / PG)}`; if (!G.has(k)) G.set(k, []); G.get(k).push(o); };
-  d.B.vast.slice(0, 400000).forEach(q => { if (uit.has(q[4])) return; const [x, y] = dxfPx(d, q[0], q[1]); if (x >= 0 && y >= 0 && x <= d.W && y <= d.H) add({ x, y, z: q[2] === undefined || !d.u ? null : q[2] * d.u * 1000, lg: q[3], gr: q[4] }); });
+  d.B.vast.slice(0, 400000).forEach(q => { if (uit.has(q[4])) return; const [x, y] = dxfPx(d, q[0], q[1]); if (x >= 0 && y >= 0 && x <= d.W && y <= d.H) add({ x, y, z: q[2] === undefined || !d.u ? null : q[2] * d.u * 1000, lg: q[3], gr: q[4], sy: q[5] }); });
   dxfSnapG = G;
 }
 function dxfSnapPt(p, maxD) {
@@ -4845,11 +4878,34 @@ function dxfBij(p, maxD) {
 let dxfSel = null;                                       // { x, y, i, rij: [{ naam, z, geschat }] }
 const dxfNap = () => dxfDoc && dxfDoc.rd ? " NAP" : "";
 const dxfH = z => fmtNap(z / 1000) + dxfNap();
+const dxfVastP = v => { const [x, y] = dxfPx(dxfDoc, v[0], v[1]); return { x, y, z: v[2] * dxfDoc.u * 1000, lg: v[3], gr: v[4] }; };
+// De kolk of put op deze plek (hele symbool telt), binnen tol; geeft { q: punt met hoogte, d: afstand }
+function dxfKolk(p, tol) {
+  const d = dxfNu(); if (!d || dxfStand().uit.has("riool")) return null;
+  let b = null;
+  d.B.kolk.forEach(k => {
+    const [x0, y1] = dxfPx(d, k.g[0], k.g[1]), [x1, y0] = dxfPx(d, k.g[2], k.g[3]);
+    const e = Math.hypot(Math.max(x0 - p.x, 0, p.x - x1), Math.max(y0 - p.y, 0, p.y - y1)), m = (x1 - x0) * (y1 - y0);
+    if (e <= tol && (!b || e < b.d || e === b.d && m < b.m)) b = { d: e, m, k };
+  });
+  return b ? { q: dxfVastP(b.k.v), d: b.d } : null;
+}
+// Het getal waar je op tikt: het gemeten punt dat erbij hoort, anders het getal zelf
+function dxfLab(p) {
+  const d = dxfDoc, m = 3 / T.s, l = (d.labs || []).find(o => p.x > o.r[0] - m && p.x < o.r[2] + m && p.y > o.r[1] - m && p.y < o.r[3] + m);
+  if (!l) return null;
+  if (l.q.v) return dxfVastP(l.q.v);
+  const [x, y] = dxfPx(d, l.q.x, l.q.y), w = dxfGetal(l.q.t) * 1000, q = dxfBij({ x, y }, 5 / d.mpp).find(o => o.z != null && o.gr !== "ond" && Math.abs(o.z - w) < 6);
+  return q || (isNaN(w) ? null : { x, y, z: w, lg: l.q.lg, gr: l.q.gr });
+}
 function dxfTik(p) {
   const d = dxfNu(); if (!d) return false;
   const tol = (window.matchMedia("(pointer: coarse)").matches ? 24 : 12) / T.s, uit = dxfStand().uit;
   const bij = dxfBij(p, tol), eigen = q => q.gr !== "ond" && q.gr !== "blad";
-  let v = bij.find(q => eigen(q) && q.z != null) || bij.find(eigen);
+  const m = bij.find(q => eigen(q) && q.z != null), k = dxfKolk(p, tol);
+  let v = k && (!m || k.d <= Math.max(d2(m, p), tol / 2)) ? k.q : null;
+  if (!v || k.d > 0) v = dxfLab(p) || v;
+  v = v || m || bij.find(eigen);
   let lijn = null;
   if (!v) {
     // geen hoekpunt: de dichtstbijzijnde lijn; de hoogte daar rekenen we uit tussen de twee gemeten punten
@@ -4867,11 +4923,16 @@ function dxfTik(p) {
     if (!lijn && bij[0] && bij[0].gr !== "blad") v = bij[0];
   }
   if (!v && !lijn) return false;
+  // Rand of pijltje van een klein symbool zonder eigen hoogte: neem de hoogte van het symbool
+  const sy = v ? v.z == null && v.sy : lijn.z == null && lijn.l.sy;
+  if (sy && d.B.symb.includes(sy) && sy.v[4] !== "ond") { v = dxfVastP(sy.v); lijn = null; }
   const nm = (gr, lg) => { const n = dxfLaagNaam(d.B.lagen[lg]); return gr === "ond" ? (d.B.lagen[lg] === "0" ? "Ondergrond" : n + " (ondergrond)") : n; };
   if (v) {
-    const rij = [];
-    dxfBij(v, 0.03 / d.mpp).filter(q => eigen(q) === eigen(v)).forEach(q => { const n = nm(q.gr, q.lg), z = q.z == null ? null : Math.round(q.z); if (!rij.some(r => r.naam === n && (z == null || r.z != null && Math.abs(r.z - z) < 5))) rij.push({ naam: n, z }); });
+    const rij = [], erbij = (q, z) => { const n = nm(q.gr, q.lg); if (!rij.some(r => r.naam === n && (z == null || r.z != null && Math.abs(r.z - z) < 5))) rij.push({ naam: n, z, x: q.x, y: q.y }); };
+    if (v.z != null) erbij(v, Math.round(v.z));
+    dxfBij(v, 0.03 / d.mpp).filter(q => eigen(q) === eigen(v)).forEach(q => erbij(q, q.z == null ? null : Math.round(q.z)));
     rij.sort((a, b) => (a.z == null) - (b.z == null));
+    if (k && v === k.q && m && d2(m, v) > 0.03 / d.mpp && Math.abs(m.z - v.z) >= 5) erbij(m, Math.round(m.z));   // vlak naast de kolk: ook te kiezen
     dxfSel = { x: v.x, y: v.y, i: 0, rij: rij.slice(0, 5) };
   } else {
     const [x, y] = dxfPx(d, lijn.x, lijn.y);
@@ -4883,8 +4944,8 @@ function renderDxfBox() {
   const b = $("dxfbox"), s1 = dxfSel, aan = !!(s1 && dxfNu() && tool === "pan" && !hpKies);
   b.hidden = !aan; if (!aan) return;
   const k = s1.rij[s1.i], nul = st.dxfNul != null ? st.dxfNul : null;
-  b.innerHTML = s1.rij.map((r, i) => `<${s1.rij.length > 1 ? `button type="button" class="ghost rij" data-dx="rij" data-i="${i}" aria-pressed="${i === s1.i}"` : `div class="rij"`}><span>${esc(r.naam)}</span>${r.z == null ? "" : `<b>${r.geschat ? "± " : ""}${dxfH(r.z)}</b>`}</${s1.rij.length > 1 ? "button" : "div"}>`).join("")
-    + `<span class="hint">${k.z == null ? "Hier is geen hoogte gemeten." : `${nul != null ? `T.o.v. jouw 0: <b>${fmtPeil(k.z - nul)}</b>. ` : ""}${k.geschat ? "Uitgerekend tussen twee gemeten punten." : ""}`}</span>`
+  b.innerHTML = s1.rij.map((r, i) => `<${s1.rij.length > 1 ? `button type="button" class="ghost rij" data-dx="rij" data-i="${i}" aria-pressed="${i === s1.i}"` : `div class="rij"`}><span>${esc(r.naam)}</span>${r.z == null ? "" : `<b>${r.geschat ? "± " : ""}${nul != null ? fmtPeil(r.z - nul) : dxfH(r.z)}</b>`}</${s1.rij.length > 1 ? "button" : "div"}>`).join("")
+    + `<span class="hint">${k.z == null ? "Hier is geen hoogte gemeten." : `${nul != null ? `${Math.abs(k.z - nul) < 0.5 ? "Even hoog als" : k.z < nul ? "Lager dan" : "Hoger dan"} jouw 0. Gemeten: <b>${dxfH(k.z)}</b>. ` : "Kies je 0 om het verschil in cm te zien. "}${k.geschat ? "Uitgerekend tussen twee gemeten punten." : ""}`}</span>`
     + `<div class="btns">${k.z == null ? "" : `<button type="button"${nul == null ? "" : ` class="ghost"`} data-dx="nul">Dit is mijn 0</button><button type="button"${nul == null ? ` class="ghost"` : ""} data-dx="pp">Peilpunt maken</button>`}<button type="button" class="ghost" data-dx="weg">Sluiten</button></div>`;
 }
 // 0-peil kiezen: alles wat uit de tekening is overgenomen rekent mee
@@ -4902,7 +4963,7 @@ $("dxfbox").addEventListener("click", e => {
   const b = e.target.closest("[data-dx]"); if (!b || !dxfSel) return;
   const r = dxfSel.rij[dxfSel.i];
   if (b.dataset.dx === "weg") { dxfSel = null; renderAll(); }
-  else if (b.dataset.dx === "rij") { dxfSel.i = +b.dataset.i; renderDxfBox(); }
+  else if (b.dataset.dx === "rij") { dxfSel.i = +b.dataset.i; const q = dxfSel.rij[dxfSel.i]; if (q.x != null) { dxfSel.x = q.x; dxfSel.y = q.y; } renderAll(); }
   else if (b.dataset.dx === "nul") { dxfZetNul(r.z); toast(`0-peil gezet op ${dxfH(r.z)}`); }
   else if (b.dataset.dx === "pp") {
     if (st.dxfNul == null) { flashHint("Kies eerst je 0: tik op het punt dat 0 is (deur, drempel) en druk op Dit is mijn 0. Of vul het in bij Onderdelen."); toast("Kies eerst je 0"); return; }
@@ -4915,10 +4976,10 @@ $("dxfbox").addEventListener("click", e => {
   }
 });
 // Gemeten hoogte bij een punt van een meting (alleen als het punt vast op de tekening ligt)
-const dxfZ = p => { const q = dxfNu() && dxfBij(p, 0.01 / dxfDoc.mpp).find(o => o.z != null); return q ? q.z : null; };
+const dxfZ = p => { const q = dxfNu() && dxfBij(p, 0.01 / dxfDoc.mpp).find(o => o.z != null), k = q || !dxfNu() ? null : dxfKolk(p, 0.01 / dxfDoc.mpp); return q ? q.z : k ? k.q.z : null; };
 function dxfLijnTxt(it) {
   if (!dxfNu() || !dxfDoc.hoogtes || !it.pts || !it.pts.length || it.type === "area") return "";
-  const a = dxfZ(it.pts[0]); if (it.type === "set") return a == null ? "" : `Gemeten ${dxfH(a)}`;
+  const a = dxfZ(it.pts[0]); if (it.type === "set") return a == null ? "" : `Gemeten ${dxfH(a)}${st.dxfNul != null ? ` · ${fmtPeil(a - st.dxfNul)} t.o.v. jouw 0` : ""}`;
   const b = dxfZ(it.pts[it.pts.length - 1]); if (a == null || b == null) return "";
   const L = polyLen(it.pts) * st.mmPerPx, dh = b - a;
   return `Gemeten begin ${fmtNap(a / 1000)} · eind ${dxfH(b)} · ${Math.abs(dh) < 0.5 ? "even hoog" : `eind ${cmTxt(dh)} cm ${dh < 0 ? "lager" : "hoger"} (${pctTxt(Math.abs(dh) / L)}%)`}`;
